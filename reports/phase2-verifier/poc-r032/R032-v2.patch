@@ -1,0 +1,12 @@
+--- /tmp/SM.orig	2026-12-01 11:31:32.758774924 +0000
++++ /tmp/SM.patched.v2	2026-12-01 11:31:54.787770311 +0000
+@@ -383,7 +383,8 @@
+             return 0;
+         }
+ 
+-        uint256 hypeAmount = request.hypeAmount;
++        // R032 proposed fix: convert at the ratio effective at CLAIM time, not queue time
++        uint256 hypeAmount = stakingAccountant.kHYPEToHYPE(request.kHYPEAmount);
+         uint256 kHYPEAmount = request.kHYPEAmount;
+         uint256 kHYPEFee = request.kHYPEFee;
+ 

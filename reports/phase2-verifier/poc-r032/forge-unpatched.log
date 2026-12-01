@@ -1,0 +1,10 @@
+Compiling 1 files with Solc 0.8.26
+Solc 0.8.26 finished in 38.53s
+Compiler run successful!
+
+Ran 2 tests for test/poc/PoC_R032.t.sol:PoC_R032_Test
+[PASS] test_r032_claim_records_queue_time_value_and_ratio_falls() (gas: 1748179)
+[PASS] test_r032_claim_while_paused_records_queue_time_value() (gas: 1334314)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 19.03ms (2.68ms CPU time)
+
+Ran 1 test suite in 22.16ms (19.03ms CPU time): 2 tests passed, 0 failed, 0 skipped (2 total tests)

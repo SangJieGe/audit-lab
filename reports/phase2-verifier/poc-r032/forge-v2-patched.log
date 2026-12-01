@@ -1,0 +1,44 @@
+Compiling 1 files with Solc 0.8.26
+Solc 0.8.26 finished in 9.79s
+Compiler run successful!
+
+Ran 1 test for test/poc/PoC_R032.t.sol:PoC_R032_Test
+[FAIL: ACTUAL claimed 1998*1.5 = 2997: 2797200000000000000000 != 2997000000000000000000] test_r032_victim_loss_by_counterfactual() (gas: 1534127)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+  after confirm: claimed 2797200000000000000000
+  after confirm: supply  8002000000000000000000
+  after confirm: ratio   1400000000000000000
+  after vm.store: claimed 2797200000000000000000
+                ratio   1400000000000000000
+                honest  11200000000000000000000
+
+Suite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 12.44ms (2.23ms CPU time)
+
+Ran 1 test suite in 22.50ms (12.44ms CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)
+
+Failing tests:
+Encountered 1 failing test in test/poc/PoC_R032.t.sol:PoC_R032_Test
+[FAIL: ACTUAL claimed 1998*1.5 = 2997: 2797200000000000000000 != 2997000000000000000000] test_r032_victim_loss_by_counterfactual() (gas: 1534127)
+
+Encountered a total of 1 failing tests, 0 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 1 failed test
+Tip: Run `forge test --debug --match-test <TEST_NAME>` to inspect one failing test in the debugger

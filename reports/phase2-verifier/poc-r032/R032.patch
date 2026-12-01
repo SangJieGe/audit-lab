@@ -1,0 +1,11 @@
+--- /tmp/StakingManager.sol.orig	2026-12-01 10:24:13.725405654 +0000
++++ src/StakingManager.sol	2026-12-01 10:24:36.716889524 +0000
+@@ -384,6 +384,8 @@
+         }
+ 
+         uint256 hypeAmount = request.hypeAmount;
++        // R032 proposed fix: convert at the ratio effective at claim time, not queue time.
++        hypeAmount = stakingAccountant.kHYPEToHYPE(request.kHYPEAmount);
+         uint256 kHYPEAmount = request.kHYPEAmount;
+         uint256 kHYPEFee = request.kHYPEFee;
+ 
