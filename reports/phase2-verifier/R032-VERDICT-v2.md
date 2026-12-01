@@ -6,7 +6,7 @@
 insolvency, no direct loss to the protocol, but a real, quantified transfer of value away from
 non-withdrawing stakers.
 **Retries:** 3 (assertion tuning only; the code path and verdict shape never changed)
-**PoC:** `PoC_R032.t.sol` (v2, 11,986 B) · patch `R032-v2.patch` (492 B)
+**PoC:** `PoC_R032.t.sol` (v2, 13,632 B) · patch `R032-v2.patch` (492 B)
 **Logs:** `forge-v2-unpatched.log` (1/1 PASS) · `forge-v2-patched.log` (1/1 FAIL) · `forge-v2-regression.log` (74/74 PASS)
 
 ---
@@ -28,13 +28,34 @@ Both worlds are produced from the same `vm.snapshotState()` base inside
 |---|---|---|
 | early withdrawer's 1,998 kHYPE paid at | the ratio in force the instant *before* the claim is booked — 1.4 → **2,797.2** | frozen queue ratio 1.5 → **2,997** |
 | pool left for the 8,002 kHYPE supply | 10,000 + 5,000 − 2,797.2 − 1,000 = **11,202.8** | 10,000 + 5,000 − 2,997 − 1,000 = **11,003** |
-| honest staker's 8,000 kHYPE is worth | 8,000 × 11,202.8/8,002 = **11,200** (exact) | 8,000 × 11,003/8,002 = **44012000/4001** ≈ 11,000.2499375156210947… |
-| **victim loss** | — | **799200/4001 ≈ 199.7500624843789… HYPE** |
+| post-claim ratio | 11,202.8/8,002 = **1.4** exactly | 11,003/8,002 |
+| honest staker's 8,000 kHYPE is worth | 8,000 × 1.4 = **11,200** (exact) | 8,000 × 11,003/8,002 = **44012000/4001** ≈ 11,000.2499375156210947… |
+| **victim loss** | — | **199.7500624843789… HYPE**, wei `199750062484378912000` |
 
-The last column is a repeating decimal, not a short one. The PoC asserts the *wei* integer the
-contract actually produces, `11000249937515621088000` and a difference of
-`199750062484378912000`, which is `8,000 × 200/8,002` floored twice (ratio, then mulDiv). Any
-number with fewer or invented trailing digits is wrong; only the wei literal is authoritative.
+The closed form `199.8 × 8,000/8,002 = 800000/4001` is the *analytic* loss, `199.750062484378905…`.
+The contract reports `199.750062484378912000` — **6,727 wei more** — because it floors the
+ratio to wei (1,375,031,242,189,452,636, dropping `.84`) and only then multiplies by 8,000,
+amplifying the truncation. The verdict number is the contract's; the algebra is only an
+order-of-magnitude cross-check. Do not assert the analytic figure.
+
+Two ways to get this wrong, both of which I tried once; recorded so nobody repeats them.
+
+- **199.950012496875781054** comes from `8,000 × (11,202.8 − 11,003)/8,002`. That formula
+  double-counts: it treats the pool difference as a lump that then gets re-shared by supply.
+  It is wrong because the FAIR ratio is **exactly 1.4**, not 11,202.8/8,002 rounded —
+  `8,002 × 1.4 = 11,202.8`, so the pool and the supply move together and 8,002·(1.4) − ... 
+  cancels. Cross-check against the log: FAIR prints `ratio 1400000000000000000` and
+  `honest 11200000000000000000000`.
+- **Inventing trailing digits.** The ACTUAL value is a repeating decimal
+  (`44012000/4001`, 4001 prime). Only the *wei integer* the contract emits is authoritative:
+  `11000249937515621088000`. Writing “11,000.249937515621088” invents an ending the number
+  does not have.
+
+The PoC asserts `assertEq(honestFair, 11200000000000000000000)`,
+`assertEq(honestActual, 11000249937515621088000)` and
+`assertEq(honestFair − honestActual, 199750062484378912000)`, plus `assertLt` for the
+direction — all three exact, none of them `>0`-shaped. It also asserts the counterparty side:
+`assertEq(2,997 − 1,998×1.4, 199.8e18)`.
 
 Asserted exactly, twice:
 `assertEq(honestFair - honestActual, LOSS_EXACT)` with `LOSS_EXACT = 199750062484378912000`,
@@ -42,17 +63,21 @@ and `assertLt(honestActual, honestFair)` — direction stated positively, not im
 
 The early withdrawer is the counterparty: overpaid by exactly **199.8 HYPE** (2,997 − 2,797.2).
 
-### Why the arithmetic is 199.75 and not 199.95 / 199.75-and-a-half
-Three candidate numbers float around this record; only one is the code's:
+### Three numbers float around this record; only one is the code's
 
-- **199.8** — the withdrawer's overpayment vs a 1.4 payout. Exact.
-- **199.75** — the *victim's* loss. Not equal to 199.8 because the 8,000 honest kHYPE is
-  marked against 8,002 supply: 199.8 × 8,000/8,002 = 199.750062484378912.
-- **199.950012…** — what you get if you model the fair world with the pool at 11,203 (i.e.
-  forgetting that only the 1,998 kHYPE is burned and the 2 kHYPE fee is still owned by the
-  treasury, so the honest staker is marked against 8,002 and the treasury's 2 kHYPE does not
-  vanish). My first attempt asserted this and the contract disagreed by 199.9500 HYPE; the
-  contract was right. Recorded here so the next reader does not repeat it.
+- **199.8** — the withdrawer's own overpayment: 2,997 vs a 1.4 payout of 2,797.2. Exact.
+- **199.7500624843789…** — the *victim's* loss, and the verdict figure. It is 199.8 marked
+  against the 8,000/8,002 that the honest staker actually holds: 199.8 × 8,000/8,002.
+- **199.950012496875781054** — wrong, and here is its actual provenance (I got this wrong in
+  an earlier draft of *this document*, and the reviewer corrected it): it is
+  `8,000 × (11,203 − 11,003)/8,002`. The `200` is a FAIR pool of **11,203**, not 11,202.8.
+  In an earlier draft I wrote `11,203` for the fair pool; that inflates the ratio to
+  1.4000249…, which is why the header of the PoC still mentions 1.4000249 in a comment.
+  Note what `8,000 × (11,202.8 − 11,003)/8,002` actually equals: **199.75**, i.e. the right
+  answer — so "the double-share formula gives 199.95" was never true either. Two separate
+  errors, both now fixed: the fair pool is 11,202.8 (not 11,203), and the closed form that
+  divides the pool difference by supply is the *analytic* value, which differs from the
+  contract's by 6,727 wei of flooring — see below.
 
 ## 3. Who triggers the ratio drop, and whose money leaves
 
@@ -103,7 +128,7 @@ record's fix really does change behaviour in the named branch.
 
 ## 5. Why v1 was wrong (kept for the record)
 
-v1 computed the "fair" world as *the withdrawer keeps 2,997 and the pool totals 14,000*, then
+v1 computed the "fair" world as *the withdrawer keeps 2,997 and the pool is unchanged by the claim*, then
 concluded the honest staker was **richer** in the deployed world (11,001.2 vs 9,800) and
 returned **REJECTED**. That comparison conflated two things:
 

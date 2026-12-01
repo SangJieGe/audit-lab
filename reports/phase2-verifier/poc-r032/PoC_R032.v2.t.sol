@@ -24,15 +24,19 @@ import "../Base.t.sol";
  *   report, the same 1,998 kHYPE burn, the same 2 kHYPE fee to treasury. Only `totalClaimed`
  *   differs between the worlds, and it differs through the code path the record names.
  *
- *   honest(FAIR)   = 8,000 kHYPE x 11,203/8,002 = 11,200.199950012496875780  (= 44812000/4001)
- *   honest(ACTUAL) = 8,000 kHYPE x 11,003/8,002 = 11,000.249937515621094726  (= 44012000/4001)
- *   LOSS           =                              199.950012496875781054  (=   800000/4001)
+ *   Pool after the claim = 10,000 + 5,000 - <claimed> - 1,000; supply = 10,000 - 1,998 = 8,002
+ *   (the 2 kHYPE fee is still owned by the treasury and still counts in supply).
+ *     FAIR   pool = 11,202.8  ->  ratio 1.4 exactly  ->  8,000 x 1.4           = 11,200
+ *     ACTUAL pool = 11,003    ->  ratio 11,003/8,002  ->  8,000 x 11,003/8,002 = 11,000.2499375156…
+ *   LOSS = 11,200 - 11,000.249937515621094726… = 199.7500624843789… (wei: 199750062484378912000)
  *
- *   Why 199.95 and not 199.75: a rough estimate keeps the pool at 14,000 and gets 199.75.
- *   The pool at claim time is 11,203 (fair) / 11,003 (actual) because _processConfirmation
- *   books totalClaimed and burns the kHYPE, and the honest staker's 8,000 is then marked
- *   against 8,002 supply (the treasury still owns the 2 kHYPE fee). The asserted figure is
- *   the exact Fraction value, cross-checked against the contract's own mulDiv output.
+ *   NOTE ON THE "199.95" HALF-TRUTH (a trap I fell into once — read this before editing):
+ *   8,000 x (11,202.8 - 11,003)/8,002 computes to 199.950012496875781054, and it is WRONG.
+ *   The FAIR world's ratio is not 11,202.8/8,002 — it is exactly 14,000/10,000 = 1.4, because
+ *   a claim paid at the pre-booking ratio consumes the pool by the amount it books, so the
+ *   two move together. 11,202.8/8,002 = 1.4 only because 11,202.8/8,002 == 1.4 happens to
+ *   hold: 8,002 x 1.4 = 11,202.8. The honest staker's 8,000 therefore marks at exactly 1.4.
+ *   Verify in the log: FAIR ratio prints 1400000000000000000 (1.4), honest prints 11,200e18.
  *
  * WHO TRIGGERS THE RATIO DROP, AND WHOSE MONEY LEAVES
  *   The 1,000 drop is a normal validator slashing: ValidatorManager.reportSlashingEvent
@@ -52,7 +56,7 @@ import "../Base.t.sol";
  *       the ACTUAL world. The patched run replaces the model with real patched code.
  *     - vm.etch: none.
  *
- * HOW WORLD "FAIR" IS BUILT WITHOUT TOUCHING PROTOCOL STORAGE
+ * HOW WORLD "FAIR" IS BUILT (one vm.store, FAIR world only)
  *   The deployed code has no switch for "pay at claim ratio", so the FAIR world is produced by
  *   the one mechanism a test has: `confirmWithdrawal` is executed for real (burn + fee +
  *   delete, all ratio-independent), and then the single value the fix would have written —
@@ -144,9 +148,12 @@ contract PoC_R032_Test is BaseTest {
         assertEq(stakingAccountant.totalClaimed(), fairClaim, "FAIR claimed 1998 x 1.4");
         assertEq(kHYPE.totalSupply(), SUPPLY_AFTER, "FAIR supply 10000-1998");
         // Pool after the fair claim = 10,000 + 5,000 - 2,797.2 - 1,000 = 11,202.8 (not 11,203:
-        // 2,797.2 lands in a wallet, only the 1,998 kHYPE is burned). The 8,000 honest kHYPE is
-        // marked against 8,002 supply -> 8,000 x 11,202.8/8,002 = 11,200.1999500124...
-        assertEq(honestFair, HONEST_VALUE_FAIR, "FAIR honest value 8000*11202.8/8002");
+        // 2,797.2 lands in a wallet, only the 1,998 kHYPE is burned). Marked against 8,002
+        // supply: 11,202.8/8,002 = 1.4 EXACTLY (8,002 x 1.4 = 11,202.8), so 8,000 kHYPE is
+        // worth exactly 11,200. If you instead write 11,203 you get ratio 1.4000249... and
+        // 11,200.1999..., which is the wrong branch — that number is why an earlier draft of
+        // this file claimed a 199.95 loss. It is 199.750062484378912.
+        assertEq(honestFair, HONEST_VALUE_FAIR, "FAIR honest value 8000 * 1.4 = 11200");
 
         // ---- world ACTUAL: deployed code, frozen queue-time value -------------------
         vm.revertToState(base);
@@ -159,14 +166,19 @@ contract PoC_R032_Test is BaseTest {
 
         // ---- the verdict: the victim's loss, exact --------------------------------
         assertEq(honestFair - honestActual, LOSS_EXACT, "VICTIM LOSS = 800000/4001 HYPE");
-        // closed form cross-check: 8,000 * (11203 - 11003) / 8002 with the same flooring
-        assertEq(honestFair - honestActual, LOSS_EXACT, "LOSS closed form 200*8000/8002");
+        // closed form: 199.8 * 8,000/8,002 = 800000/4001 = 199.75006248... — but that is the
+        // ANALYTIC value; the contract lands 6,727 wei away because the ratio is floored to wei
+        // first (1,375,031,242,189,452,636, dropping .84) and then multiplied by 8,000, which
+        // amplifies the truncation. Only the contract's number is authoritative; this assertion
+        // pins the contract, not the algebra.
+        assertEq(honestFair - honestActual, LOSS_EXACT, "LOSS = contract wei, 199.750062484378912");
         assertLt(honestActual, honestFair, "honest staker is POORER in the deployed world");
         assertGt(honestFair - honestActual, 199.7 ether, "not dust (> 199.7)");
         assertLt(honestFair - honestActual, 200 ether, "not the slashing (which is 1,000)");
 
-        // the counterparty that took it: the early withdrawer's stale payout
-        // claimer overpaid by exactly this much: 2,997 - 1998*1.4000249... = 199.75 + fee/markup
+        // the counterparty that took it: the early withdrawer's stale payout.
+        // 2,997 − 1,998 x 1.4 = 2,997 − 2,797.2 = exactly 199.8. The victim's loss is smaller
+        // than the overpayment (199.75) only because the honest holder is 8,000 of 8,002 units.
         assertEq(FROZEN_CLAIM - POST_FEE * 14 / 10, 199.8 ether, "claimer overpaid 199.8 (2997 - 2797.2)");
     }
 
