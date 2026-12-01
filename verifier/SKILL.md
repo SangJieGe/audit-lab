@@ -218,6 +218,45 @@ The reviewer must **not** receive: the audit report, any comparison file, any da
 Before writing the harness, decide which shape you are testing. They need different tests:
 
 - **A missing guard** (function X has a pause check, function Y does not). The test is: pause, call Y, assert Y still worked. Impact is that the pause is bypassed.
-- **A value-transfer bug** (ratio, fee, rounding, unit conversion). The test is: measure the attacker's HYPE before and after, assert the difference. Impact is a number.
+- **A value-transfer bug** (ratio, fee, rounding, unit conversion). The test is: build TWO worlds from one snapshot — one with the record's fix applied, one with the code as written — and assert the VICTIM's value in both. Impact is a number, and the number is a difference of two counterfactuals, never a single measurement.
 
 A missing-guard finding does not need a victim to lose money — a pause that does not pause is the impact. A value-transfer finding does need the numbers to move, and the arithmetic to close. Mixing these up is the most common way a correct finding gets a wrong PoC.
+
+## Iron rule: the verdict comes from the victim's counterfactual
+
+Never state a value-transfer verdict from "the attacker got more" or "the remaining stakers
+should have X". Both are how you get the direction wrong. Concretely, for every value-transfer
+record:
+
+1. **Two worlds, one base.** Build the pre-event state once, `vm.snapshotState()`, run world
+   A (code as written), `vm.revertToState(snap)`, run world B (the record's fix, or a model
+   of it that is labelled as such). Any difference other than the fix is a bug in the harness.
+2. **Same population, same denominator on both sides.** Compare the *same* holder's value in
+   both worlds. If you ever divide one side by 8,000 kHYPE and the other by 10,000 kHYPE, you
+   are comparing two different people and the answer is meaningless (this exact mistake made
+   R032 v1 say REJECTED when the truth was CONFIRMED).
+3. **The post-event pool is not the pre-event pool.** A claim books `totalClaimed` and burns
+   the kHYPE; a liquidation moves tokens. Recompute the pool in each world from the state
+   that actually exists after the event, never assume it is unchanged.
+4. **Assert the loss exactly**, `assertEq(fair - actual, EXACT_WEI)`, and give the closed-form
+   fraction in the comment. `assertGt(x, 0)` is not an assertion — it is a hope.
+5. **Say who moves the number.** Name the role and function that triggers the ratio change
+   (slashing, reward report, fee) and name where the payout ETH comes from. If the answer is
+   "a cheatcode put it there", the PoC is invalid.
+
+## Iron rule: the adversarial reviewer must recompute independently
+
+The review subagent does not audit for style. Its job is arithmetic adjudication:
+
+- recompute the verdict's headline number **from the log output alone** (it may read
+  `test/poc/*.sol` and the forge logs; it must not run commands or edit files),
+- check the **direction** — is the party the verdict calls the victim actually poorer in the
+  world the verdict calls the bad one?
+- check that both worlds used the **same population and the same post-event pool**,
+- check that no `vm.deal` / `vm.store` / `vm.etch` on a protocol contract is load-bearing,
+- check the patch flips a **business** assertion, not a compile error,
+- return PASS/FAIL per item plus its own recomputation, not a summary of the candidate's.
+
+A CLEAN review that merely restates the candidate's numbers is not a review. If the reviewer
+cannot reproduce the headline figure, the verdict is not ready.
+

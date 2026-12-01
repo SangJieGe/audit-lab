@@ -26,10 +26,15 @@ Both worlds are produced from the same `vm.snapshotState()` base inside
 
 | | world FAIR (record's fix) | world ACTUAL (deployed code) |
 |---|---|---|
-| early withdrawer's 1,998 kHYPE paid at | claim-time ratio 1.4 → **2,797.2** | frozen queue ratio 1.5 → **2,997** |
+| early withdrawer's 1,998 kHYPE paid at | the ratio in force the instant *before* the claim is booked — 1.4 → **2,797.2** | frozen queue ratio 1.5 → **2,997** |
 | pool left for the 8,002 kHYPE supply | 10,000 + 5,000 − 2,797.2 − 1,000 = **11,202.8** | 10,000 + 5,000 − 2,997 − 1,000 = **11,003** |
-| honest staker's 8,000 kHYPE is worth | 8,000 × 11,202.8/8,002 = **11,200.0** | 8,000 × 11,003/8,002 = **11,000.249937515621088** |
-| **victim loss** | — | **199.750062484378912 HYPE** (= 2,997 − 2,797.2, marked at 8,000/8,002) |
+| honest staker's 8,000 kHYPE is worth | 8,000 × 11,202.8/8,002 = **11,200** (exact) | 8,000 × 11,003/8,002 = **44012000/4001** ≈ 11,000.2499375156210947… |
+| **victim loss** | — | **799200/4001 ≈ 199.7500624843789… HYPE** |
+
+The last column is a repeating decimal, not a short one. The PoC asserts the *wei* integer the
+contract actually produces, `11000249937515621088000` and a difference of
+`199750062484378912000`, which is `8,000 × 200/8,002` floored twice (ratio, then mulDiv). Any
+number with fewer or invented trailing digits is wrong; only the wei literal is authoritative.
 
 Asserted exactly, twice:
 `assertEq(honestFair - honestActual, LOSS_EXACT)` with `LOSS_EXACT = 199750062484378912000`,
@@ -61,7 +66,12 @@ Three candidate numbers float around this record; only one is the code's:
 - **The money paid out is the StakingManager's own ETH balance**, i.e. principal already
   deposited by users and retained on-contract because `targetBuffer == 10,000`
   (`_distributeStake` sends nothing to L1 when the buffer covers the deposit). No protocol
-  contract is funded with `vm.deal`, no `vm.store`, no `vm.etch` on any protocol contract.
+  contract is funded with `vm.deal` and there is no `vm.etch` anywhere. There **is** one
+  `vm.store` — on StakingAccountant, in the FAIR world only, disclosed below. It is load-
+  bearing for that world and for nothing else.
+- `vm.deal` is used twice, on the two user EOA wallets, for the principal they then deposit
+  through the real `stake{value:}` path. Remove it and no one can stake; it funds no protocol
+  contract. This is stated plainly rather than explained away.
 
 ### The one modelling cheat, disclosed
 The deployed code has no "pay at claim ratio" switch, so the FAIR world is produced by running
@@ -81,6 +91,13 @@ record's fix really does change behaviour in the named branch.
 - Unpatched: `[PASS] test_r032_victim_loss_by_counterfactual()` — full test, both worlds.
 - Patched: `[FAIL: ACTUAL claimed 1998*1.5 = 2997: 2797200000000000000000 != 2997000000000000000000]`
   — a **business** assertion, not a compile error: the deployed world now pays the fair number.
+  Note precisely what this shows and what it does not: the patched production code now books
+  2,797.2 on its own, with no `vm.store`, so world ACTUAL of the unpatched run and the real
+  patched code agree — that is the cross-check between the two "FAIR" paths. The assertion
+  that trips is the one that encodes "the deployed world books the frozen 2,997"; with the
+  patch there is no world left that books 2,997, so the test can no longer pass. That is the
+  correct failure, and it is the reason the test is written as an equality on the stale value
+  rather than a mere inequality on the final value.
 - Official regression with the patch applied: **74/74 PASS**, 0 failed
   (`test/poc/*` excluded). No collateral damage.
 

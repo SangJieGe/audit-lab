@@ -41,9 +41,16 @@ import "../Base.t.sol";
  *   explain the delta. The withdrawer is a plain address with no role: it executes only
  *   kHYPE.approve + queueWithdrawal + confirmWithdrawal.
  *   The ETH paid out is the StakingManager's own balance: the two users' staked principal
- *   (and the reward/ slashing are bookkeeping counters, not transfers), kept on-contract
- *   because targetBuffer == 10,000 makes _distributeStake retain the deposit. No vm.deal to
- *   any protocol contract, no vm.store, no vm.etch anywhere on a protocol contract.
+ *   (reward/slashing are bookkeeping counters, not transfers), kept on-contract because
+ *   targetBuffer == 10,000 makes _distributeStake retain the deposit.
+ *   Cheatcode ledger, stated plainly:
+ *     - vm.deal: twice, on the two USER wallets only, for the principal they then deposit
+ *       through the real stake{value:} path. Load-bearing (nobody can stake without ETH) but
+ *       it funds no protocol contract.
+ *     - vm.store: exactly one call, on StakingAccountant, in the FAIR world only, to write
+ *       totalClaimed = 1,998 x 1.4. This is the model of the record's fix. It is NOT used in
+ *       the ACTUAL world. The patched run replaces the model with real patched code.
+ *     - vm.etch: none.
  *
  * HOW WORLD "FAIR" IS BUILT WITHOUT TOUCHING PROTOCOL STORAGE
  *   The deployed code has no switch for "pay at claim ratio", so the FAIR world is produced by
@@ -164,9 +171,10 @@ contract PoC_R032_Test is BaseTest {
     }
 
     /// @dev models "convert at the ratio effective when the user claims" by rewriting the ONE
-    /// value the fix changes: totalClaimed on the accountant (slot 2: totalStaked=0,
-    /// totalClaimed=1, totalQueuedWithdrawals... see StakingAccountant layout). Uses the
-    /// protocol's own kHYPEToHYPE view, i.e. the same fn the patched code calls.
+    /// value the fix changes: totalClaimed on StakingAccountant, which is storage slot 1
+    /// (declaration order: totalStaked at 0, totalClaimed at 1). The value passed in was
+    /// priced before the booking, using the protocol's own kHYPEToHYPE view — the same
+    /// function the patched code calls. This cheatcode is confined to the FAIR world.
     function _bookFairClaim(uint256 fair) internal {
         uint256 wrong = stakingAccountant.totalClaimed();
         bytes32 slot = bytes32(uint256(1)); // StakingAccountant.totalClaimed
