@@ -1,0 +1,102 @@
+Compiling 3 files with Solc 0.8.26
+Solc 0.8.26 finished in 31.14s
+Compiler run successful!
+
+Ran 4 tests for test/poc/PoC_R016.t.sol:PoC_R016_Test
+[PASS] test_control_batchConfirmWithdrawals_withoutPause() (gas: 813981)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+
+[PASS] test_fundingPath_reallyFundsContract() (gas: 294222)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+
+[FAIL: Withdrawals are paused] test_vulnerability_batchConfirmWithdrawals_paysWhilePaused() (gas: 758331)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+
+[FAIL: Withdrawals are paused] test_vulnerability_confirmWithdrawal_paysWhilePaused() (gas: 840621)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+
+Suite result: FAILED. 2 passed; 2 failed; 0 skipped; finished in 11.48ms (2.58ms CPU time)
+
+Ran 1 test suite in 21.00ms (11.48ms CPU time): 2 tests passed, 2 failed, 0 skipped (4 total tests)
+
+Failing tests:
+Encountered 2 failing tests in test/poc/PoC_R016.t.sol:PoC_R016_Test
+[FAIL: Withdrawals are paused] test_vulnerability_batchConfirmWithdrawals_paysWhilePaused() (gas: 758331)
+[FAIL: Withdrawals are paused] test_vulnerability_confirmWithdrawal_paysWhilePaused() (gas: 840621)
+
+Encountered a total of 2 failing tests, 2 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 2 failed tests
+Tip: Run `forge test --debug --match-test <TEST_NAME>` to inspect one failing test in the debugger

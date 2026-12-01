@@ -1,0 +1,20 @@
+--- /tmp/SM.orig	2026-12-01 11:31:32.758774924 +0000
++++ /tmp/SM.r016.patched	2026-12-01 11:45:24.417185112 +0000
+@@ -299,7 +299,7 @@
+      * @notice Confirms a single withdrawal request
+      * @param withdrawalId ID of the withdrawal to confirm
+      */
+-    function confirmWithdrawal(uint256 withdrawalId) external nonReentrant whenNotPaused {
++    function confirmWithdrawal(uint256 withdrawalId) external nonReentrant whenNotPaused whenWithdrawalNotPaused {
+         uint256 amount = _processConfirmation(msg.sender, withdrawalId);
+         require(amount > 0, "No valid withdrawal request");
+         require(address(this).balance >= amount, "Insufficient contract balance");
+@@ -311,7 +311,7 @@
+         require(success, "Transfer failed");
+     }
+ 
+-    function batchConfirmWithdrawals(uint256[] calldata withdrawalIds) external nonReentrant whenNotPaused {
++    function batchConfirmWithdrawals(uint256[] calldata withdrawalIds) external nonReentrant whenNotPaused whenWithdrawalNotPaused {
+         uint256 totalAmount = 0;
+ 
+         for (uint256 i = 0; i < withdrawalIds.length; i++) {
