@@ -171,7 +171,56 @@ docker images audit-foundry
 
 ---
 
-## 9. 变更日志
+## 9. 阶段 1 执行记录（kinetiq，已完成）
+
+- **状态**：已完成 1 轮。**已进入“答案已查看”状态**，见第 10 节。
+- **报告 commit**：`c5d256e`（`reports/phase1-kinetiq/full-report.md`，22 条：6 High / 8 Medium / 8 Low）
+- **对照文件**：`reports/phase1-kinetiq/COMPARISON.md`
+- **原始输出存档**：`reports/phase1-kinetiq/raw/agent-1..12.txt`（45 FINDING + 80 LEAD，共 125 块）
+
+### 命中结果（以 COMPARISON.md 为准）
+
+| 严重度 | 数据集条数 | 命中 | 部分命中 | 漏报 |
+|---|---|---|---|---|
+| High | 3 | 0 | 0 | 3 |
+| Medium | 5 | 0 | 0 | 5 |
+| Low | 17 | 3 | 3 | 11 |
+
+- **High/Critical 命中率 0/3**。Medium 0/5。Low 命中 3（L-02、L-10、L-16）+ 部分 3（L-01、L-03、L-14）。
+- **有一轮判定被推翻**：初次汇报的“H-01 命中、M-03 命中、H-02 部分命中”**作废**。真实情况是 0/3、0/5——原因是把“同一个函数”误当成“同一个漏洞”。
+
+### 漏报归因（关键教训）
+
+6 条 High/Medium 漏报中，**4 条从未提出（a 类）**：H-03（`receive()` 自动 stake）、M-01（HyperEVM/HyperCore 查错链）、M-04（先处理全部提款）、M-05（海量 deposit 塞爆队列 DoS）。
+**2 条是提出了但汇编丢失（b 类）**：H-02（a3 `withdrawal-ratio-lock` 已精确提出“排队时锁定 hypeAmount”）、M-02（a2 `batchConfirmWithdrawals/guard-mismatch` 已精确指出缺 `whenWithdrawalNotPaused`）。
+
+⚠️ **最大问题是汇编环节，不是代理能力**：12 个代理写出了 2 条命中答案，但我按 group_key 自动聚类 + 手动合并时把独立 group_key 的条目整条丢了。**下次汇编必须：从原始 125 块逐块过一遍，确认每块要么进报告、要么有明确丢弃理由并记入对照。**
+
+### 子代理工具调用审计（越界检查）
+
+- 数据来源：`/root/.hermes/state.db` + `/root/.hermes/sessions/session_*.json`（13 个会话，含 agent-11 的一次重试）。
+- **调用总数**：`read_file` 241 次、`search_files` 184 次。**零 terminal、零 web、零 write、零 browser。**
+- **全部路径均在** `/tmp/audit-kinetiq/bundle-TwYTts/`（各自 bundle）与 `/tmp/audit-kinetiq/clean/`（干净源码副本）内。**未出现** scabench / datasets / audits / git remote / `~/.hermes` 任何路径。**无越界。**
+
+### 用量实测（来自 state.db，非估算）
+
+- input **883,031** tokens；output **72,565**；**cache_read 17,026,816**；cache_write 0。api_call 合计 360 次。
+- **费用查不到真实值**：`actual_cost_usd` 全为 NULL，`cost_status = unknown`，`estimated_cost_usd` 是固定占位值（0.00127736），不是真实计算。**如需真实费用，去 DeepSeek 控制台按日期对账。**
+
+---
+
+## 10. ⚠️ kinetiq 答案已查看 — 数据集使用规则
+
+**kinetiq（`code4rena_kinetiq_2025_07`）的漏洞答案已于 2026-12-01 打开对照。**
+
+- 该项目**今后只能当开发集（dev set）**：可用于调试提示词、验证 verifier、调汇编流程。
+- **不得**再用它声称“最终检测效果”。所有“效果 / 命中率 / 达到 Production 级”一类的结论，必须用**另一个未看过答案的项目**测（从 curated-2025-08-18 剩余 30 个中选，git 历史中记录选哪个）。
+- 任何后续改提示词、改代理、改汇编逻辑的验证，若用 kinetiq，须在报告中明确标注“dev set，存在过拟合风险”。
+
+---
+
+## 11. 变更日志
 
 - **2026-12-01**：初始备份建库。阶段 0 完成并复核通过；建立私有仓库骨架（skills 副本 + Dockerfile + build.sh + env 文档 + 版本记录 + 本文件）。
 - **2026-12-01（第二次）**：决定变更 —— **不换机器**，改同机加固隔离执行（详见 7.5）。`build.sh` 改为**自动下载 + sha256 校验**固定版本 forge(1.10.1)/solc(0.8.26)，不依赖本机未入库二进制（已实测端到端通过）。Deploy key 私钥保留本机、仅用于本仓库。
+- **2026-12-01（第三次）**：阶段 1 完成（kinetiq）。产出报告 + 对照，更正上一轮误判（0/3 High、0/5 Medium）。定位到主要失败点在**汇编环节丢条目**（2/6 漏报本可避免）。**kinetiq 答案已查看，降级为 dev set**（见第 10 节）。
