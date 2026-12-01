@@ -1,3 +1,39 @@
-*.DS_Store
-.claude/
-**/evals/results/
+# 禁止提交的内容（双重保险）
+
+# 凭据与密钥
+.env
+.env.*
+*.pem
+*.key
+id_rsa
+id_ed25519
+*.p12
+*.pfx
+
+# 被审项目源码（只记仓库地址与 commit，不入库）
+audit-work/
+work/
+probe-*/
+fixture/lib/
+fixture/out/
+fixture/cache/
+
+# 数据集答案
+answers/
+dataset-answers/
+*.answer.json
+curated-*/
+
+# 构建产物
+build-ctx/
+foundry-image/forge
+foundry-image/svm/
+out/
+cache/
+broadcast/
+
+# 系统
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
