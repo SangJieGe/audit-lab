@@ -1,0 +1,84 @@
+FINDING | contract: OracleManager | function: generatePerformance | bug_class: average-of-averages-loses-weight | group_key: OracleManager | generatePerformance | average-of-averages-loses-weight
+seam: precision×invariant
+path: operator calls generatePerformance → the function adds the cumulative reward and slash counters of every oracle and divides the sum by validOracleCount → validatorManager.updateValidatorPerformance accepts the result → the stored avgRewardAmount is the mean of the cumulative counters, not the total of all rewards.
+proof: The adapters return cumulative totals (IOracleAdapter lines 2660-2661: rewardAmount "Cumulative rewards earned by validator"). Line 356 computes avgRewardAmount = totalRewardAmount / validOracleCount. Take 2 oracles with cumulative 100 and 300. The sum of oracle balances is 1000, the average balance is 500, and the average cumulative reward is 200. The sum of oracle rewards for the same stake is 400, so the true rate is 40%. The code later reads 200 / 500 = 20%. Line 398 reports only avgRewardAmount - previousRewards, so the protocol adds one quarter of the real rewards when one oracle is stale. The same error applies to avgSlashAmount and to avgBalance, which ValidatorSanityChecker uses on line 2916.
+description: The operator averages each oracle's cumulative counter instead of summing it, so the reward and slash amounts per epoch fall by a factor of the active oracle count.
+fix: Sum the oracle increments per oracle (counter minus stored counter) before you divide, and divide the score sum only.
+
+FINDING | contract: OracleManager | function: generatePerformance | bug_class: stale-skip-drops-counter-delta | group_key: OracleManager | generatePerformance | stale-skip-drops-counter-delta
+seam: boundary×invariant
+path: one stale or one failing oracle → the loop skips it with continue (lines 312-318) or catch (line 338) → the average includes only fresh oracles → previousRewards is still the full aggregate from the last run → the reward increments the skipped oracle reported during the gap never reach totalRewards.
+proof: Run 1: oracle A reports 100 and oracle B reports 100. The average is 100 and the delta is 100. Run 2: A reports 200, and B is stale. Only A enters the sum, so the average is 200 and the delta is 100. B's real 100 of rewards is lost. If B stays stale for 3 runs, 300 is lost. When B recovers with cumulative 400, only 100 is added. The invariant "totalRewards equals the sum of reported rewards" breaks on each skip.
+description: A stale or failing oracle drops its whole reward and slash increment, and the average never adds that increment again.
+fix: Store each oracle's last counter per validator, and add the delta of every oracle to the totals when it returns.
+
+FINDING | contract: StakingManager | function: _convertTo8Decimals | bug_class: scale-mismatch-precision | group_key: StakingManager | _convertTo8Decimals | scale-mismatch-precision
+seam: precision×invariant
+path: stake adds an 18-decimal value to totalStaked (line 239) → kHYPE is minted for that 18-decimal amount → queueWithdrawal calls kHYPEToHYPE on the 18-decimal amount → _withdrawFromValidator divides by 1e10 at line 542 → the queued 8-decimal value is 1e10 times too small, and totalClaimed later adds a value 1e10 times the tokens the user burns.
+proof: stake() of 1e18 wei. totalStaked = 1e18. HYPEToKHYPE(1e18) mints 1e18 kHYPE. _withdrawFromValidator(1e18) makes truncatedAmount = 1e18/1e10 = 1e8 (1 HYPE in 8 decimals). confirmWithdrawal pays 1e18 wei and adds 1e18 to totalClaimed. _getExchangeRatio (lines 216-219) computes totalStaked + rewards - totalClaimed - slashing = 0, so HYPEToKHYPE reverts with "Invalid exchange ratio" (line 187) and every later kHYPEToHYPE returns 0. The contract comment on line 273 says kHYPE is in 8 decimals, but KHYPE is a standard 18-decimal ERC20.
+description: The stake path records 18-decimal amounts, so one withdrawal makes totalClaimed equal all of totalStaked and stops every later stake and conversion.
+fix: Keep one decimal scale for totalStaked, totalClaimed and kHYPE amounts, and convert only at the L1 write.
+
+FINDING | contract: StakingManager | function: confirmWithdrawal | bug_class: buffer-values-not-claimed | group_key: StakingManager | confirmWithdrawal | buffer-values-not-claimed
+seam: precision×invariant
+path: queueWithdrawal stores hypeAmount → _withdrawFromValidator lowers hypeBuffer and sends only the leftover to the L1 queue → confirmWithdrawal pays the full hypeAmount from address(this).balance with no check of hypeBuffer → a user can claim HYPE that other users' stakes hold in the buffer.
+proof: targetBuffer = 100e18. User A stakes 1e18: hypeBuffer becomes 1e18 and nothing reaches the L1 queue. User B stakes 1e18: the buffer path adds it to hypeBuffer and returns, so hypeBuffer is 2e18. B calls queueWithdrawal(1e18 kHYPE), and the round-up path on line 542 marks amount == 0 and returns. hypeBuffer falls to 1e18. B calls confirmWithdrawal after withdrawalDelay and gets 1e18 wei, and totalClaimed grows by 1e18. The contract now holds 1e18 wei that A's kHYPE also backs. Repeat with every staker and the buffer empties.
+description: confirmWithdrawal pays the full request from contract balance, so a user takes the HYPE that the buffer holds for other stakers.
+fix: Pay a withdrawal only from the amount that the L1 withdrawal returns, and track buffer funding per request.
+
+FINDING | contract: StakingManager | function: _distributeStake | bug_class: truncated-deposit-not-buffered | group_key: StakingManager | _distributeStake | truncated-deposit-not-buffered
+seam: boundary×precision
+path: stake keeps the full 18-decimal amount in totalStaked and mints kHYPE for it → _distributeStake sends the full amount to L1_HYPE_CONTRACT → it converts the amount with round-down and queues the truncated value → the coins below 1e10 are in the L1 spot balance, but hypeBuffer never gets them.
+proof: A stake of minStakeAmount + 9 (such as 1e10 + 9 wei). Line 476 sends 1e10 + 9 wei to L1. Line 480 truncates it to 1 wei of 8 decimals, and line 484 queues that value. 9 wei are left on the L1 spot balance. hypeBuffer is unchanged.
+description: A stake that is not a multiple of 1e10 sends the remainder to L1, so the contract cannot pay it from the buffer.
+fix: Move the odd wei to hypeBuffer in _distributeStake before the L1 call, or require exact divisibility in stake.
+
+FINDING | contract: StakingManager | function: queueWithdrawal | bug_class: rounding-benefit-to-user | group_key: StakingManager | queueWithdrawal | rounding-benefit-to-user
+seam: precision×invariant
+path: kHYPEToHYPE round-down makes hypeAmount ≤ the exact value → _convertTo8Decimals(hypeAmount, true) rounds up → each request withdraws up to 1 unit more than it converts.
+proof: The kHYPE/HYPE ratio is 1:0.9. A user queues 1111 kHYPE (18 decimals). kHYPEToHYPE gives 999 (round-down). 999 % 1e10 = 999, so the code queues 100 units and the later sendTokenDelegate sends 100 units. With 10^13 such requests the drain is 1e13 units of 8 decimals, which is 100000 HYPE. The invariant "kHYPE burned ≥ kHYPE value of the HYPE sent" breaks at every request.
+description: Round-up on withdrawals gives each user one unit more than their kHYPE is worth, so repeated small withdrawals drain value from the pool.
+fix: Round the withdrawal down, or carry the remainder into hypeBuffer.
+
+FINDING | contract: StakingAccountant | function: deauthorizeStakingManager | bug_class: denominator-drop-reinflates-rate | group_key: StakingAccountant | deauthorizeStakingManager | denominator-drop-reinflates-rate
+seam: boundary×invariant
+path: an admin calls deauthorizeStakingManager for one staking manager → the manager leaves _uniqueTokens → _getExchangeRatio sums supply only over the remaining tokens → the denominator falls, but totalStaked, totalClaimed and totalRewards still cover every manager.
+proof: Two managers each have a 1e18 kHYPE supply and 2e18 totalStaked. The ratio is 1e18. The admin deauthorizes one manager. The remaining supply is 1e18, and the numerator is still 2e18, so the ratio becomes 2e18. Every holder of the remaining token can queue a withdrawal at twice the real value and takes the other manager's stake.
+description: A deauthorized manager stays inside totalStaked, so each remaining kHYPE doubles in value and its holders withdraw other managers' stake.
+fix: Keep the token in _uniqueTokens while totalStaked still counts its manager, or subtract that manager's stake at the same time.
+
+FINDING | contract: StakingManager | function: cancelWithdrawal | bug_class: cancelled-double-claim | group_key: StakingManager | cancelWithdrawal | cancelled-double-claim
+seam: boundary×invariant
+path: queueWithdrawal already queued the L1 withdrawal for hypeAmount → cancelWithdrawal returns the kHYPE to the user and adds hypeAmount to _cancelledWithdrawalAmount → redelegateWithdrawnHYPE delegates that amount again → the original L1 withdrawal still arrives as a UserWithdrawal and the HYPE returns to the EVM balance.
+proof: A user queues 1e18. The contract queues op(validator, 1e8, UserWithdrawal). The user asks the manager to cancel, and cancelWithdrawal returns the 1e18 kHYPE and sets _cancelledWithdrawalAmount = 1e18. The operator processes the old op, and 1e8 arrives in the contract. redelegateWithdrawnHYPE then sends 1e18 to L1 and deletes the SpotDeposit. The same 1e18 is staked twice.
+description: cancelWithdrawal pays back the kHYPE but the L1 withdrawal stays queued, so the manager stakes the same HYPE twice.
+fix: Remove the matching op from _pendingWithdrawals before you credit the cancellation.
+
+LEAD | contract: StakingAccountant | function: _getExchangeRatio | bug_class: claim-before-slash | group_key: StakingAccountant | _getExchangeRatio | claim-before-slash
+seam: precision×invariant
+code_smells: The ratio subtracts both totalClaimed (line 216) and totalRewards (line 214). StakingManager.recordClaim adds the withdrawn HYPE to totalClaimed, and the withdrawn HYPE contains the share of the rewards that were already in the ratio.
+description: The ratio may subtract rewards twice at a withdrawal, but I could not find the state sequence that proves it, because the bundled StakingManager stake path mixes scales.
+
+LEAD | contract: StakingAccountant | function: _getExchangeRatio | bug_class: silent-underflow-revert | group_key: StakingAccountant | _getExchangeRatio | silent-underflow-revert
+seam: boundary×invariant
+code_smells: Line 216 evaluates totalStaked + rewardsAmount - totalClaimed - slashingAmount in uint256 with no clamp.
+description: A single epoch in which the rewards exceed the remaining stake makes the subtraction revert, and every stake and withdrawal reverts with it. I did not verify an input that reaches this state.
+
+LEAD | contract: ValidatorSanityChecker | function: setSlashingTolerance | bug_class: missing-access-control | group_key: ValidatorSanityChecker | setSlashingTolerance | missing-access-control
+code_smells: setSlashingTolerance, setRewardsTolerance, setScoreTolerance and setMaxScoreBound have no access modifier, so any caller can set them.
+description: Any caller can raise or clear the anomaly limits that OracleManager trusts, but the contract can also be left unused when no sanityChecker is set.
+
+LEAD | contract: OracleManager | function: generatePerformance | bug_class: division-by-zero-via-min-valid-oracles | group_key: OracleManager | generatePerformance | division-by-zero-via-min-valid-oracles
+seam: boundary×invariant
+code_smells: MIN_VALID_ORACLES defaults to 1, but the setter accepts a minimum above the active oracle count.
+description: A manager who sets setMinValidOracles high makes line 351 fail on a zero divisor with a panic.
+
+LEAD | contract: OracleManager | function: generatePerformance | bug_class: silent-oracle-filtering | group_key: OracleManager | generatePerformance | silent-oracle-filtering
+seam: boundary×invariant
+code_smells: Oracles that report above maxPerformanceBound fall into the else branch with no event or require, and stale or reverting oracles are only counted down through validOracleCount.
+description: A caller can fill the slots with low reports, so honest oracles are ignored, if MIN_VALID_ORACLES stays at 1. The suppression has no event and I did not confirm it is reachable.
+
+LEAD | contract: StakingManager | function: rescueToken | bug_class: native-rescue-unsupported | group_key: StakingManager | rescueToken | native-rescue-unsupported
+seam: boundary×invariant
+code_smells: The docstring says address(0) means native tokens, but the code calls IERC20(token).safeTransfer, which reverts for address(0).
+description: HYPE that users send to the contract by mistake cannot be recovered, and the stated native path reverts.

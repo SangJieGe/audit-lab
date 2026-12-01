@@ -1,0 +1,91 @@
+FINDING | contract: StakingManager | function: redelegateWithdrawnHYPE | bug_class: balance-accounting-reuse | group_key: StakingManager | redelegateWithdrawnHYPE | balance-accounting-reuse
+path: manager calls cancelWithdrawal(user, id) → _cancelledWithdrawalAmount += hypeAmount → later calls redelegateWithdrawnHYPE() → _distributeStake(amount, SpotDeposit) sends tokens from the same contract ETH balance that backs confirmWithdrawal → a user confirms a pending withdrawal → confirmWithdrawal reverts "Insufficient contract balance" or redelegateWithdrawnHYPE fails
+proof: cancelWithdrawal line 938 adds x to _cancelledWithdrawalAmount, and the queued withdrawal is left in _pendingWithdrawals. redelegateWithdrawnHYPE (lines 946-956) rebroadcasts the full amount from address(this).balance, which confirmWithdrawal (line 305) and batchConfirmWithdrawals (line 323) also use. One ETH balance funds three claims: the original queued withdrawal, the cancelled redelegation, and the confirmed request.
+description: The manager redelegates a cancelled amount and the same ETH backs both the redelegation and the pending withdrawal, so confirmWithdrawal reverts.
+fix: Subtract the cancelled amount from the ETH available to confirmWithdrawal, or remove the original queued withdrawal before redelegating.
+
+FINDING | contract: StakingManager | function: _withdrawFromValidator | bug_class: decimal-scale-mismatch | group_key: StakingManager | _withdrawFromValidator | decimal-scale-mismatch
+path: user calls queueWithdrawal(kHYPEAmount) → hypeAmount = kHYPEToHYPE(postFeeKHYPE) (8 decimals) → _withdrawFromValidator treats the value as 18-decimal HYPE and applies the buffer → _convertTo8Decimals(amount, true) divides by 1e10 → the ack amount sent to L1 is about zero, while totalQueuedWithdrawals and hypeAmount stay at 8-decimal scale
+proof: Line 274 returns hypeAmount = mulDiv(kHYPEAmount, ratio, 1e18), which scales with an 8-decimal kHYPEAmount. Line 293 passes this value to _withdrawFromValidator, line 542 applies _convertTo8Decimals(amount, true) = amount / 1e10, and line 545 queues this small value. A 1 HYPE withdrawal of 1e8 becomes truncatedAmount = 1 after rounding up (1e8/1e10 = 0, then +1). The buffer subtraction on line 522 also compares an 8-decimal amount with the 18-decimal hypeBuffer (line 449 stores it at 18-decimal scale).
+description: queueWithdrawal converts kHYPE to an 8-decimal amount and _withdrawFromValidator divides that amount by 1e10, so the undelegate amount sent to L1 is about zero.
+fix: Convert hypeAmount to 18 decimals before _withdrawFromValidator, or remove the second _convertTo8Decimals.
+
+FINDING | contract: StakingManager | function: _processConfirmation | bug_class: cancel-double-claim | group_key: StakingManager | _processConfirmation | cancel-double-claim
+path: manager calls cancelWithdrawal(user, id) → user keeps the queued L1 undelegation in _pendingWithdrawals → user calls confirmWithdrawal(id) → _processConfirmation deletes the request again, returns hypeAmount, and the contract sends ETH
+proof: cancelWithdrawal (lines 930-935) deletes _withdrawalRequests[user][id] but does not call _queueL1Operation or withdraw the queued undelegation from _pendingWithdrawals. The kHYPE for the request stays in the contract only through the transfer on line 935, which returns kHYPEAmount + kHYPEFee to the user. The queued UserWithdrawal operation remains in _pendingWithdrawals and processL1Operations still sends it to L1 on line 683. The same hypeAmount therefore leaves the L1 stake after the manager marked it cancelled.
+description: The manager cancels a withdrawal but the L1 undelegation stays in the queue, so the same HYPE leaves the stake later.
+fix: Remove the matching queued withdrawal when cancelWithdrawal runs, or track and offset the cancelled amount in _pendingWithdrawals.
+
+FINDING | contract: StakingManager | function: batchConfirmWithdrawals | bug_class: guard-mismatch | group_key: StakingManager | batchConfirmWithdrawals | guard-mismatch
+path: user calls queueWithdrawal → manager calls pauseWithdrawal() → user calls batchConfirmWithdrawals(ids) → _processConfirmation burns kHYPE, pays ETH, and decrements totalQueuedWithdrawals while withdrawals are paused
+proof: confirmWithdrawal (line 302) uses nonReentrant whenNotPaused and has no whenWithdrawalNotPaused either, so neither confirm path has the guard. pauseWithdrawal (lines 901-907) only sets withdrawalPaused, which gates queueWithdrawal (line 256). A paused protocol still pays every queued withdrawal through batchConfirmWithdrawals (line 314).
+description: pauseWithdrawal stops only new requests, so batchConfirmWithdrawals still pays queued withdrawals while the manager has withdrawals paused.
+fix: Add whenWithdrawalNotPaused to confirmWithdrawal and batchConfirmWithdrawals.
+
+FINDING | contract: OracleManager | function: deauthorizeOracle | bug_class: stale-operator-authorization | group_key: OracleManager | deauthorizeOracle | stale-operator-authorization
+path: manager calls deauthorizeOracle(adapter) → activeOracles[adapter] is deleted but adapter still holds its own OPERATOR_ROLE on DefaultOracle → adapter calls DefaultOracle.updateValidatorMetrics with any values → generatePerformance still reads the deauthorized adapter
+proof: deauthorizeOracle (lines 108-112) removes the adapter from authorizedOracles and clears activeOracles. The oracle-side updates in DefaultOracle.updateValidatorMetrics (line 2565) use the adapter's own OPERATOR_ROLE, and the adapter contract has no revoke call. The adapter can keep writing values. The remaining authorized oracles still average the deauthorized adapter's data after re-authorization, because activeOracles is never set again.
+description: deauthorizeOracle removes the adapter from the registry but the adapter keeps its oracle role, so it still controls validator data.
+fix: Revoke the adapter's role in the oracle contract and set activeOracles[adapter] = false explicitly on authorization.
+
+FINDING | contract: ValidatorManager | function: reportRewardEvent | bug_class: missing-pause-check | group_key: ValidatorManager | reportRewardEvent | missing-pause-check
+path: OracleManager is authorized with ORACLE_MANAGER_ROLE → pauserRegistry pauses ValidatorManager → OracleManager.generatePerformance calls ValidatorManager.reportRewardEvent and reportSlashingEvent → totalRewards and totalSlashing grow while the contract is paused
+proof: reportRewardEvent (line 409) and reportSlashingEvent (line 427) use onlyRole(ORACLE_MANAGER_ROLE) validatorActive(validator) and have no whenNotPaused and no nonReentrant. updateValidatorPerformance (line 304) in the same contract has whenNotPaused. generatePerformance calls updateValidatorPerformance first (line 387 in the bundle), and that call reverts when the contract is paused, so the report calls are reachable only through a direct ORACLE_MANAGER call. In the normal flow the pause stops the exchange-ratio updates from an oracle report until the pause ends.
+description: The reward and slashing report functions have no whenNotPaused check, so an oracle-role caller changes totals while the contract is paused.
+fix: Add whenNotPaused to reportRewardEvent and reportSlashingEvent.
+
+FINDING | contract: StakingManager | function: redelegateWithdrawnHYPE | bug_class: missing-accounting-update | group_key: StakingManager | redelegateWithdrawnHYPE | missing-accounting-update
+path: manager calls cancelWithdrawal → _cancelledWithdrawalAmount stores hypeAmount and totalClaimed is unchanged → manager calls redelegateWithdrawnHYPE → the ETH returns to the stake but totalStaked is not increased
+proof: cancelWithdrawal (lines 919-941) never touches totalClaimed or totalStaked. redelegateWithdrawnHYPE (lines 946-956) calls _distributeStake(amount, SpotDeposit) and does not call recordStake. The stake-side totalStaked (line 249) and the accountant copy (line 128) stay unchanged, so _getExchangeRatio (line 216) uses totalHYPE = totalStaked + rewards - totalClaimed - slashing, and that value drops by the cancelled amount after the ETH is staked again. The kHYPE supply is unchanged because the user keeps the transferred kHYPE.
+description: redelegateWithdrawnHYPE stakes the cancelled HYPE again without recordStake, so the exchange ratio falls while kHYPE supply stays the same.
+fix: Call stakingAccountant.recordStake(amount) and add to totalStaked inside redelegateWithdrawnHYPE.
+
+FINDING | contract: StakingManager | function: redelegateWithdrawnHYPE | bug_class: type-confusion-deposit | group_key: StakingManager | redelegateWithdrawnHYPE | type-confusion-deposit
+path: manager calls redelegateWithdrawnHYPE → _distributeStake(amount, SpotDeposit) → SpotDeposit branch calls l1Write.sendCDeposit before the spot balance holds the funds → the cDeposit is sent straight after the EVM-to-L1 move with no spot confirmation
+proof: redeemdelegateWithdrawnHYPE (line 954) uses OperationType.SpotDeposit. Lines 485-494 call sendCDeposit and then queue a RebalanceDeposit. The comment on line 804 in the bundle says "using the SpotDeposit operation type", but the cancelled funds never entered the spot balance on L1. The UserDeposit path first sends HYPE to L1_HYPE_CONTRACT (line 476) and then calls sendCDeposit. The SpotDeposit path calls sendCDeposit on unchanged spot balance.
+description: redelegateWithdrawnHYPE reuses the SpotDeposit path, so cDeposit runs against a spot balance that does not hold the cancelled HYPE yet.
+fix: Use the UserDeposit path or a dedicated path that moves the ETH to L1 before the cDeposit call.
+
+FINDING | contract: ValidatorSanityChecker | function: checkValidatorSanity | bug_class: zero-tolerance-reverts-reporting | group_key: ValidatorSanityChecker | checkValidatorSanity | zero-tolerance-reverts-reporting
+path: oracle reports slashing or rewards → slashingBps = mulDiv(slashingDiff, 10000, avgBalance) and rewardsBps = mulDiv(rewardsDiff, 10000, avgBalance) → the default tolerance is 1 bp → a normal daily yield of 0.006% is 0.6 bp, which passes, but one missed period or a small validator balance produces slashingBps above 1 → checkValidatorSanity returns (false, "Excessive slashing increment") → generatePerformance returns false and emits ValidatorBehaviorCheckFailed(validator, reason) using an unverified oracle value
+proof: The defaults are slashingTolerance = 1 and rewardsTolerance = 1 (lines 25-26). At line 217-219 (bundle lines 2916-2919) a slashing increment of more than 0.01% of avgBalance returns false. OracleManager.generatePerformance (bundle lines 381-384) then returns false and never calls updateValidatorPerformance or lastValidatorUpdate, so the per-validator update is blocked for every interval above the tolerance.
+description: The default 1-bp tolerance rejects any reward or slashing increment above 0.01% of balance, so the oracle report stops for that validator.
+fix: Raise the default tolerance, or check increments against the expected yield over the elapsed interval.
+
+FINDING | contract: OracleManager | function: generatePerformance | bug_class: operator-can-disable-bounds | group_key: OracleManager | generatePerformance | operator-can-disable-bounds
+path: OPERATOR_ROLE calls setMaxPerformanceBound(2^255) → generatePerformance accepts score values of any size → the checker earlier gave an error path and the validated bound is bypassed
+proof: setMaxPerformanceBound (bundle line 415-419) uses onlyRole(OPERATOR_ROLE) and a check of newBound > 0 only. The score filter in generatePerformance on bundle lines 322-327 becomes true for any value. The same role sets OPERATOR_ROLE and does the aggregation and bound, so one key undoes the check the other implements.
+description: The operator role raises maxPerformanceBound without a limit, so the score filter in generatePerformance accepts any value.
+fix: Move maxPerformanceBound to MANAGER_ROLE with an upper limit, or keep it at BASIS_POINTS.
+
+LEAD | contract: StakingAccountant | function: recordStake | bug_class: shared-accounting-cross-manager-double-count | group_key: StakingAccountant | recordStake | shared-accounting-cross-manager-double-count
+code_smells: totalStaked and totalClaimed are global across all authorized StakingManagers, and _getExchangeRatio sums the supply of all _uniqueTokens. Any authorized manager can call recordStake or recordClaim (line 128, line 133) with a chosen amount.
+description: Each manager's recordStake and recordClaim update one global total that prices every kHYPE token, so two managers can move the ratio for each other's users. We did not find a manager that consumes another manager's amount.
+
+LEAD | contract: ValidatorManager | function: updateValidatorPerformance | bug_class: recorder-exceeds-sanity-bound | group_key: ValidatorManager | updateValidatorPerformance | recorder-exceeds-sanity-bound
+code_smells: updateValidatorPerformance (line 304) caps every score at BASIS_POINTS (10000). OracleManager applies maxPerformanceBound, which may be below or above BASIS_POINTS. checkValidatorSanity uses maxScoreBound (default BASIS_POINTS).
+description: An oracle average that passes maxPerformanceBound can still be written by updateValidatorPerformance, because the two limits use different constants and no code compares them. We did not find a value that OracleManager accepts and the recorder rejects.
+
+LEAD | contract: OracleManager | function: generatePerformance | bug_class: unbounded-staleness-trust | group_key: OracleManager | generatePerformance | unbounded-staleness-trust
+code_smells: setMaxOracleStaleness (line 302) takes any value above zero, and every authorized adapter that is active contributes to the average, so one active adapter can move the average.
+description: A single active adapter with fresh data sets the average, because MIN_VALID_ORACLES defaults to 1 (bundle line 218). We did not confirm the deployed adapter count.
+
+LEAD | contract: StakingManager | function: cancelWithdrawal | bug_class: cancel-no-retain-fee | group_key: StakingManager | cancelWithdrawal | cancel-no-retain-fee
+code_smells: cancelWithdrawal returns kHYPEAmount + kHYPEFee (line 935) to the user after the fee was charged, and _cancelledWithdrawalAmount adds only hypeAmount, which already had the fee removed at line 274.
+description: A cancelled withdrawal returns the fee to the user and adds the post-fee amount to the redelegation total. We did not prove a value where the fee becomes a loss to the protocol.
+
+LEAD | contract: StakingManager | function: executeEmergencyWithdrawal | bug_class: privileged-arbitrary-L1-ops | group_key: StakingManager | executeEmergencyWithdrawal | privileged-arbitrary-L1-ops
+code_smells: executeEmergencyWithdrawal (line 1046) undelegates from any validator the SENTINEL_ROLE names, and withdrawTokenFromSpot (line 1007) moves any spot token to the treasury. Neither function checks that the amount stays in the stake.
+description: The sentinel and treasury roles act on any validator or spot token without a bound, and a compromised key moves stake out of the protocol. This is an admin-trust lead, not a path open to other callers.
+
+LEAD | contract: ValidatorManager | function: deactivateValidator | bug_class: delegation-points-to-inactive | group_key: ValidatorManager | deactivateValidator | delegation-points-to-inactive
+code_smells: deactivateValidator (line 155) sets active = false but does not clear delegations[stakingManager] or the pending rebalance. getDelegation (line 463) reverts for that delegation, so stake, queueWithdrawal and processValidatorRedelegation revert for every manager that points at the validator.
+description: Deactivating a delegated validator makes stake and queueWithdrawal revert for its managers until the manager calls setDelegation again. System stake stays stuck in that window.
+
+LEAD | contract: OracleManager | function: authorizeOracleAdapter | bug_class: oracle-interface-spoof | group_key: OracleManager | authorizeOracleAdapter | oracle-interface-spoof
+code_smells: authorizeOracleAdapter (line 98) trusts the adapter's own supportsInterface return. Any contract can return true for type(IOracleAdapter).interfaceId and return any values from getPerformance.
+description: The interface check does not prove the adapter reads a real source of truth, so a manager-chosen contract supplies all oracle values. This is a manager-trust lead.
+
+LEAD | contract: PauserRegistry | function: emergencyPauseAll | bug_class: pause-all-blocks-exit | group_key: PauserRegistry | emergencyPauseAll | pause-all-blocks-exit
+code_smells: emergencyPauseAll (bundle line 559) pauses every authorized contract, and PAUSE_ALL_ROLE has no unpause counterpart. StakingManager.confirmWithdrawal and executeEmergencyWithdrawal use whenNotPaused.
+description: After emergencyPauseAll, confirmWithdrawal reverts for every user and only UNPAUSER_ROLE can restore the function. The pause path itself is correct, so this is only a liveness note.

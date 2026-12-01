@@ -1,0 +1,27 @@
+FINDING | contract: StakingManager | function: redelegateWithdrawnHYPE | bug_class: fund-loss-double-spend | group_key: StakingManager | redelegateWithdrawnHYPE | fund-loss-double-spend
+path: user calls queueWithdrawal (buffer covers hypeAmount) → _withdrawFromValidator leaves hypeBuffer reduced, no L1 op queued → cancelWithdrawal adds the same hypeAmount to _cancelledWithdrawalAmount → redelegateWithdrawnHYPE sends sendCDeposit and queues a delegation for HYPE that was never moved out of the buffer
+proof: queueWithdrawal at line 293 calls _withdrawFromValidator(currentDelegation, hypeAmount, UserWithdrawal). In _withdrawFromValidator lines 521-533, when hypeBuffer >= amount the buffer is decreased and the function returns with amount == 0, so no L1 withdrawal is queued. cancelWithdrawal (line 938) still runs `_cancelledWithdrawalAmount += hypeAmount`. redelegateWithdrawnHYPE (lines 950-954) then calls _distributeStake(amount, SpotDeposit), which at line 491 calls l1Write.sendCDeposit(truncatedAmount) and queues RebalanceDeposit, so the manager counts the same HYPE twice (once as buffer exit liquidity, once as a stake to the validator).
+description: A manager who cancels a buffered withdrawal makes redelegateWithdrawnHYPE stake the same HYPE twice, so the accounting shows more delegated stake than the contract holds.
+fix: Do not add hypeAmount to _cancelledWithdrawalAmount when _withdrawFromValidator fulfilled the request from the buffer.
+
+FINDING | contract: StakingAccountant | function: _getExchangeRatio | bug_class: unchecked-subtraction-revert | group_key: StakingAccountant | _getExchangeRatio | unchecked-subtraction-revert
+path: validator update reports slashing so totalSlashing > totalStaked + totalRewards - totalClaimed → _getExchangeRatio line 216 `totalStaked + rewardsAmount - totalClaimed - slashingAmount` underflows → every stake, queueWithdrawal and conversion reverts
+proof: _getExchangeRatio (line 216) computes `totalHYPE = totalStaked + rewardsAmount - totalClaimed - slashingAmount` in Solidity 0.8 without bounds checks. totalSlashing (ValidatorManager line 434) grows from any reportSlashingEvent up to the full balance of a validator. reportSlashingEvent has no cap relative to totalStaked. When cumulative slashing exceeds totalStaked + rewards - totalClaimed, the subtraction reverts, so HYPEToKHYPE (line 242 in stake, line 274 in queueWithdrawal) reverts and all staking and withdrawal entry points fail.
+description: A slashing larger than the net stake makes the exchange ratio subtraction underflow, so staking and withdrawal revert for every user.
+fix: Cap the slashing delta against totalStaked and rewards, or clamp totalHYPE to zero before the division.
+
+LEAD | contract: StakingManager | function: withdrawTokenFromSpot | bug_class: silent-noop | group_key: StakingManager | withdrawTokenFromSpot | silent-noop
+code_smells: line 1011-1013 returns with no revert when tokenId == HYPE_TOKEN_ID; no event, no error; caller gets no signal the call did nothing.
+description: The function silently ignores a request to withdraw the HYPE token id, so a treasury caller believes the withdrawal succeeded.
+
+LEAD | contract: StakingManager | function: executeEmergencyWithdrawal | bug_class: accounting-drift | group_key: StakingManager | executeEmergencyWithdrawal | accounting-drift
+code_smells: line 1054 uses _convertTo8Decimals(amount, true) (rounds up) while the comment at line 1053 says "rounding down"; the withdrawal moves HYPE from the validator but no totalStaked, totalQueuedWithdrawals or hypeBuffer update follows.
+description: The emergency withdrawal sends an amount to the spot balance and leaves all stake accounting unchanged.
+
+LEAD | contract: StakingManager | function: stake | bug_class: stale-total-rewards | group_key: StakingManager | stake | stale-total-rewards
+code_smells: line 235 uses `totalStaked + validatorManager.totalRewards() - totalClaimed` for the staking limit, but StakingAccountant._getExchangeRatio (line 216) additionally subtracts totalSlashing; the two formulas disagree.
+description: The staking-limit formula omits totalSlashing while the mint ratio includes it, so the limit and the share price use different totals. A concrete over-mint or limit-bypass path is unproven.
+
+LEAD | contract: ValidatorManager | function: validatorAt | bug_class: index-pairing | group_key: ValidatorManager | validatorAt | index-pairing
+code_smells: line 395 reads the address from `_validatorIndexes.at(index)` but line 396 reads data from `_validators[index]`; the two collections are joined by position, not by the key.
+description: The function assumes the EnumerableSet iteration order matches the _validators array order. If the two orders differ after a removal, callers receive a mismatched validator address and data pair.

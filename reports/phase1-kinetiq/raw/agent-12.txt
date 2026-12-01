@@ -1,0 +1,35 @@
+FINDING | contract: ValidatorSanityChecker | function: setSlashingTolerance | bug_class: missing-access-control | group_key: ValidatorSanityChecker | setSlashingTolerance | missing-access-control
+path: any caller → setSlashingTolerance(2000) / setRewardsTolerance(3000) / setScoreTolerance(5000) / setMaxScoreBound(type(uint256).max) → these access checks take effect → OracleManager.generatePerformance → checkValidatorSanity returns valid=true for bad data → validatorManager.updateValidatorPerformance accepts any score ≤ BASIS_POINTS → kHYPE exchange rate trusts false rewards/slashing
+proof: The four setters on /tmp/audit-kinetiq/clean/src/validators/ValidatorSanityChecker.sol lines 49, 59, 69, 79 are `external` with no onlyRole and no owner. An attacker calls setScoreTolerance(5000). Then generatePerformance reports a valid uptimeScore that moves from 5000 to 10000 (diff 5000) and the diff check `uptimeDiff > scoreTolerance` passes. The attacker also calls setMaxScoreBound(10000) to keep scores in 10000 and setRewardsTolerance(3000). The contract has no owner, so no one can take the role back. OracleManager.setSanityChecker (DEFAULT_ADMIN) is the only way to replace the contract.
+description: Any caller resets the tolerance values in ValidatorSanityChecker because the four setters have no access control, so bad oracle data passes the checks.
+fix: Add an owner stored at construction, and require owner calls in setSlashingTolerance, setRewardsTolerance, setScoreTolerance and setMaxScoreBound.
+
+FINDING | contract: StakingAccountant | function: _getExchangeRatio | bug_class: unit-mismatch | group_key: StakingAccountant | _getExchangeRatio | unit-mismatch
+path: user → StakingManager.stake() → stakingAccountant.HYPEToKHYPE(msg.value [18 decimals]) → HYPEToKHYPE → _getExchangeRatio → returns Math.mulDiv(totalHYPE, 1e18, totalKHYPESupply) → kHYPE.mint(msg.sender, kHYPEAmount) → the minted amount is wrong by a factor of 1e10
+proof: In /tmp/audit-kinetiq/clean/src/StakingAccountant.sol line 216, `totalHYPE = totalStaked + rewardsAmount - totalClaimed - slashingAmount`. totalStaked is set by recordStake from an 18-decimal msg.value, while totalRewards and totalClaimed are 8-decimal L1 values (see the comments in ValidatorManager.sol line 52 and StakingManager.sol line 269). If totalStaked is 1e18, totalKHYPESupply is 1e18 and rewards are 0, the ratio is (1e18 * 1e18) / 1e18 = 1e18. HYPEToKHYPE(1e18) then returns mulDiv(1e18, 1e18, 1e18) = 1e18 kHYPE. That equals the stake amount. Now totalStaked is 2e18 with supply 2e18, and a reward of 1e8 (8 decimals, about 1 HYPE) is reported. The ratio is ((2e18 + 1e8) * 1e18) / 2e18. 2e18 + 1e8 = 2e18, so 1e8 is lost in integer division. Each reward unit of 1e8 is equal to 1e18 stake units, so the exchange rate does not move for small rewards. When the rate does move, kHYPEToHYPE (line 182) returns an 18-decimal value that StakingManager treats as 8 decimals at line 274.
+description: The exchange ratio adds totalStaked in 18 decimals to rewards in 8 decimals, so the rate ignores small rewards and misprices HYPE to kHYPE.
+fix: Convert totalStaked and the supply to one decimal base (8 decimals) before _getExchangeRatio computes the ratio.
+
+LEAD | contract: StakingAccountant | function: deauthorizeStakingManager | bug_class: stale-exchange-rate | group_key: StakingAccountant | deauthorizeStakingManager | stale-exchange-rate
+code_smells: deauthorizeStakingManager (lines 725-750) removes the kHYPE token from _uniqueTokens, but _getExchangeRatio (lines 197-220) keeps the global totalStaked minus totalClaimed balance. So the denominator no longer matches the active tokens, and removing the last manager makes totalKHYPESupply 0 so the ratio returns 1e18.
+description: The deauthorize path drops a token from the supply sum but keeps its stake in the global totals, so the ratio stops matching the tokens in use.
+
+LEAD | contract: ValidatorManager | function: getDelegation | bug_class: fund-lock | group_key: ValidatorManager | getDelegation | fund-lock
+code_smells: getDelegation (lines 463-468) reverts when the delegated validator has active=false. Combined with StakingManager.queueWithdrawal (line 291) and _distributeStake (line ~430), users cannot withdraw and deposits revert until an admin calls setDelegation. rebalanceWithdrawal (line 219) can credit a rebalance to StakingManager while the delegation still points at the deactivated validator.
+description: A deactivated validator blocks withdrawals and deposits for every user until an admin sets a new delegation.
+
+LEAD | contract: StakingManager | function: _distributeStake | bug_class: accounting-dust | group_key: StakingManager | _distributeStake | accounting-dust
+code_smells: The deposit path rejects amounts that are not a multiple of 1e10 at line ~440, then at lines 460-472 it adds `amount % 1e10` to hypeBuffer and keeps that HYPE in the contract. The user still receives kHYPE for the full msg.value through HYPEToKHYPE (line ~247). That dust leaves the staking pool but stays in hypeBuffer.
+description: The deposit keeps the sub-1e10 remainder in hypeBuffer while it mints kHYPE for the full stake.
+
+LEAD | contract: StakingManager | function: queueWithdrawal | bug_class: fee-wrong-unit | group_key: StakingManager | queueWithdrawal | fee-wrong-unit
+code_smells: queueWithdrawal (line 256) computes the fee and the HYPE amount with StakingAccountant.kHYPEToHYPE, which returns an 18-decimal value, then passes that value as an 8-decimal L1-queue amount at line 293. line 269 also sets kHYPEFee to 0 only when `msg.sender == treasury`.
+description: The withdrawal path queues the 18-decimal HYPE amount as an 8-decimal L1 amount and skips the fee only for the treasury caller.
+
+LEAD | contract: ValidatorManager | function: closeRebalanceRequests | bug_class: amount-mismatch | group_key: ValidatorManager | closeRebalanceRequests | amount-mismatch
+code_smells: closeRebalanceRequests (lines 250-284) adds up the requested amounts and calls processValidatorRedelegation(totalAmount). That call sends SpotDeposit operations for the 8-decimal truncation of the total, but the earlier processValidatorWithdrawals already moved each amount to L1.
+description: The rebalance close redelegates the full requested sum without checking that the staking account holds it, so the call may spend the user buffer.
+
+LEAD | contract: StakingManager | function: cancelWithdrawal | bug_class: redelegation-of-buffer | group_key: StakingManager | cancelWithdrawal | redelegation-of-buffer
+code_smells: cancelWithdrawal (line 919) adds the cancelled HYPE to _cancelledWithdrawalAmount. redelegateWithdrawnHYPE then calls _distributeStake with SpotDeposit for that amount, which sends sendCDeposit from the spot balance even though nothing returned it to spot.
+description: A cancelled withdrawal adds its amount to the redelegation total even when the buffer covered it, so the redelegation can send HYPE that the users need.

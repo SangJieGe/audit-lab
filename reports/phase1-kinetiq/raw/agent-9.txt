@@ -1,0 +1,45 @@
+FINDING | contract: StakingManager | function: _distributeStake | bug_class: missing-access-control | group_key: StakingManager | _distributeStake | missing-access-control
+path: stake() payable (src/StakingManager.sol:1070) → totalStaked += msg.value; kHYPE.mint → _distributeStake(msg.value, UserDeposit) → require(amount % 1e10 == 0) at line 441 → revert → whole stake reverts
+proof: minStakeAmount is validated only as `> 0` at initialize (line 1015) and in setMinStakeAmount only as `% 1e10 == 0` (line 1644). A min of 1 wei is legal. Attacker (or any user) calls stake() with msg.value = 1 wei and minStakeAmount = 1: line 1077 `msg.value >= minStakeAmount` passes, line 1090 writes totalStaked, then line 441 requires 1 % 1e10 == 0, which is false. The call reverts, so no state changes. Every stake() and every receive() transfer of an amount that is not a multiple of 1e10 reverts. The buffer split at lines 1297-1323, which exists to absorb the remainder, is unreachable because line 441 runs first. stake() is payable and has no upper cap on msg.value in relation to the divisibility rule.
+boundary: payable stake() / receive() with msg.value that is not a multiple of 1e10
+assumption: the buffer code at lines 1297-1323 assumes that _distributeStake accepts any msg.value and keeps the sub-1e10 remainder in hypeBuffer
+actual: line 441 requires an exact multiple of 1e10 before the buffer runs, so the call reverts
+description: A stake of an amount that is not a multiple of 1e10 reverts, so the buffer that should keep the remainder never runs.
+fix: Delete the `require(amount % 1e10 == 0)` at line 441 and let the remainder branch at lines 1312-1323 keep the dust in the buffer.
+
+FINDING | contract: OracleManager | function: generatePerformance | bug_class: unchecked-oracle-count | group_key: OracleManager | generatePerformance | unchecked-oracle-count
+path: Manager calls setMinValidOracles(N) with N larger than active authorized oracles → generatePerformance → validOracleCount < N → require at line 348 → revert for every validator.
+proof: setMinValidOracles (line 439) only requires newMinimum > 0. No check compares newMinimum with the number of active oracles. generatePerformance counts valid oracles only from activeOracles (line 294). With 3 authorized oracles, 1 active, and MIN_VALID_ORACLES = 2: validOracleCount = 1, and line 348 `require(validOracleCount >= MIN_VALID_ORACLES)` reverts. The loop increments lastValidatorUpdate only at line 407 after all checks, so the revert is permanent. Separately, MANAGER_ROLE can call setOracleActive(adapter, false) (line 239) to lower the active count below MIN_VALID_ORACLES. Reward and slashing reporting stop for all validators, so the exchange ratio in StakingAccountant no longer includes new rewards.
+boundary: setMinValidOracles input relative to the number of active oracles
+assumption: generatePerformance assumes MIN_VALID_ORACLES can always be met
+actual: any MIN_VALID_ORACLES larger than the active oracle count makes the function revert for all validators
+description: A minimum oracle count above the active oracle count makes generatePerformance revert for every validator, so rewards and slashing stop.
+fix: Cap newMinimum at the active oracle count in setMinValidOracles, and reject setOracleActive when the call would drop the active count below MIN_VALID_ORACLES.
+
+LEAD | contract: StakingManager | function: initialize | bug_class: storage-layout | group_key: StakingManager | initialize | storage-layout
+code_smells: StakingManager and all sibling contracts import Initializable directly and declare no `uint256[50] private __gap`. The contract is behind a proxy (`_disableInitializers`, `initializer`) and holds HYPE and kHYPE custody. Any future upgrade that appends a state variable shifts the storage of `_cancelledWithdrawalAmount` and the L1 queues.
+description: The upgradeable contracts declare no storage gap, so a later version that adds a state variable overwrites the queues and the cancelled amount; we did not verify which layout the deployed implementation uses.
+
+LEAD | contract: ValidatorManager | function: validatorAt | bug_class: wrong-index-lookup | group_key: ValidatorManager | validatorAt | wrong-index-lookup
+code_smells: `_validators` is a plain array indexed by array position, and `_validatorIndexes` is a separate EnumerableMap. Line 2313 reads `(validator, ) = _validatorIndexes.at(index)`, which returns the address at the enumerable-set position `index`, not the validator stored in `_validators[index]`. Lines 2314-2315 then return `data = _validators[index]` with that address. `deactivateValidator` (line 2073) never removes entries from `_validatorIndexes`, so the two orders diverge only if a validator is ever removed; today no removal function exists.
+description: validatorAt pairs a position from the index map with a position from the array, so a future removal path returns one validator's data under another validator's address; we found no removal function today.
+
+LEAD | contract: StakingAccountant | function: _getExchangeRatio | bug_class: exchange-rate-global-mixing | group_key: StakingAccountant | _getExchangeRatio | exchange-rate-global-mixing
+code_smells: The ratio divides the sum of every unique kHYPE token's `totalSupply` (lines 829-832) by a single global `totalStaked + rewards - claimed - slashing` (line 842). `totalRewards` and `totalSlashing` come from the shared ValidatorManager and include every validator. `recordStake` and `recordClaim` (lines 754-762) are keyed by `msg.sender`, but the numerator is not.
+description: The numerator and the denominator mix per-manager supplies with global stake and rewards, so two authorized managers redirect exchange-rate value between their token holders; we did not verify a two-manager deployment can exist.
+
+LEAD | contract: OracleManager | function: generatePerformance | bug_class: early-return-skips-throttle | group_key: OracleManager | generatePerformance | early-return-skips-throttle
+code_smells: `lastValidatorUpdate[validator] = block.timestamp` is written only at line 407, after the sanity check. When the sanity checker returns invalid, line 383 returns false before line 407. The OPERATOR_ROLE can call the function again at once with no throttle.
+description: A failed sanity check returns before the throttle write, so the operator can retry at once and the interval guard never applies to failed reports; we found no cost to the attacker beyond gas.
+
+LEAD | contract: ValidatorSanityChecker | function: setMaxScoreBound | bug_class: missing-access-control | group_key: ValidatorSanityChecker | setMaxScoreBound | missing-access-control
+code_smells: `ValidatorSanityChecker` is a non-upgradeable contract with no AccessControl. `setSlashingTolerance` (line 2818), `setRewardsTolerance` (line 2828), `setScoreTolerance` (line 2838), and `setMaxScoreBound` (line 2848) are `external` with no `onlyRole` and no owner check.
+description: Any caller sets the tolerances and the score bound on the sanity checker, so any caller weakens the check that OracleManager relies on; we did not prove a downstream effect past the ValidatorManager score bound.
+
+LEAD | contract: ValidatorSanityChecker | function: checkValidatorSanity | bug_class: rounding-bypass | group_key: ValidatorSanityChecker | checkValidatorSanity | rounding-bypass
+code_smells: Line 2916 computes `Math.mulDiv(slashingDiff, BASIS_POINTS, avgBalance)`, which rounds down. `slashingTolerance` and `rewardsTolerance` default to 1 (line 25-26). A large `avgBalance` from a colluding oracle makes `slashingBps` equal 0 for a slash of up to `avgBalance/10000 - 1` units.
+description: The slashing and reward check truncates to whole basis points, so an inflated average balance hides a slash below 0.01% of that balance; we did not show that the hidden slash reaches the exchange rate.
+
+LEAD | contract: StakingManager | function: processL1Operations | bug_class: message-counters-underflow | group_key: StakingManager | processL1Operations | message-counters-underflow
+code_smells: `_processL1Withdrawals` (line 1524) and `_processL1Deposits` (line 1572) call `delete _pendingWithdrawals` / `delete _pendingDeposits` and reset the index only when the index reaches the array length. `resetL1OperationsQueue` (line 1814) clears the arrays and the indices.
+description: The batch event subtracts a stale processing index from a cleared queue, and we found no input that makes the subtraction underflow because the index resets with the array.
