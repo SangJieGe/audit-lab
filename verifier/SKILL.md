@@ -15,7 +15,20 @@ These are hard stops. If any one of them cannot be met, the verdict is **NOT CON
 
 1. **No privileged identity for the attacker.** Every step of the exploit path must be executed by an address with no role, no ownership, no special standing. Normal operational actions (deploying, pausing, oracle updates, role grants) may be performed by the role they legitimately belong to — but if the exploit only works *because* the attacker holds that role, that is not a vulnerability, it is the admin doing it.
 2. **No fabricated preconditions.** `vm.store`, `vm.load`-based state rewriting, `vm.etch`ing over protocol contracts, and `deal`ing tokens the protocol is supposed to mint are all forbidden. An attacker's own starting capital is legitimate — fund it with `vm.deal(attacker, X)` and **write down the amount and why it is plausible**. Anything the attacker could not have obtained by simply using the protocol as a normal user is a fabricated precondition.
-3. **The assertion must be about impact.** A passing exploit test asserts one of: attacker profit, user loss, funds/permanent lock, or a control being bypassed (a pause that does not pause). A test that only asserts "this function was callable" proves nothing.
+3. **The assertion must be about impact, and it must be exact.** A passing exploit test asserts one of: attacker profit, user loss, funds/permanent lock, or a control being bypassed (a pause that does not pause). A test that only asserts "this function was callable" proves nothing.
+
+   **Exactness is mandatory. `assertGt(x, 0)` is not an impact assertion — it is a smoke test.** Write the number or the state.
+
+   | Weak (rejected) | Required |
+   |---|---|
+   | `assertGt(received, 0)` | `assertEq(received, 0.999 ether)` — computed from the fee formula, with the arithmetic shown in a comment |
+   | `assertGt(balAfter, balBefore)` | `assertEq(balAfter - balBefore, EXPECTED_DELTA)` |
+   | `assertTrue(something) ` | `assertEq(flag, true)` plus the exact account that should have changed, before/after |
+   | `assertGt(hypeBuffer, 0)` | `assertEq(hypeBuffer, STAKE_AMOUNT)` |
+
+   For a control bypass, "exact" means the precise outcome the guard was supposed to prevent: the exact amount paid out, or the exact state that should have stayed frozen. If the guard had worked, the call would revert; so assert the **exact amount that should not have moved**. `assertGt(x, 0)` would also pass if the function paid out one wei because of an unrelated stray transfer — that is why it is rejected.
+
+   Every expected number must be derived from source, and the derivation written in the test. A magic constant that happens to match is not a derived number; a reviewer cannot tell them apart.
 4. **Patch flips the result.** The same assertions, unchanged, must **fail** after a minimal patch. `git diff` the patch. If the assertions need editing to fail, the test was never asserting the vulnerability.
 
 Symptom of violating (1) or (2), which you must treat as a red flag and re-read the finding: **the PoC needs a `vm.prank(admin)` on the attacker's own action.** If the finding says "an attacker can", the attacker cannot be the admin.
@@ -130,6 +143,33 @@ Every NOT CONFIRMED must carry a **reason code**:
 
 Distinguishing `fix-does-not-flip` from the others matters: it means the vulnerability may be real but the proposed fix would not close it.
 
+## Adversarial review (mandatory)
+
+Before a CONFIRMED verdict leaves this skill, a **separate reviewer agent** must try to break it. The verifier may not review its own work.
+
+**Reviewer inputs — exactly this, nothing else:**
+
+1. the finding record (the one being verified)
+2. the PoC source
+3. the patch diff
+4. the raw pre-patch and post-patch `forge test` output
+5. the source files the PoC touches (the contract under test, its base test harness, and any contract the assertions read from)
+
+The reviewer must **not** receive: the audit report, any comparison file, any dataset, previous verifier notes, the expected verdict, or any other finding. If it cannot reach a judgement from the five inputs above, that is a signal the PoC is not self-explanatory — not a reason to hand it more context.
+
+**Reviewer budget: 15 tool calls maximum.** Exceeding the budget ends the review and the verdict is recorded as `REVIEW-INCOMPLETE` — which blocks the CONFIRMED. Plan the reads: read the five inputs, then check, do not wander the tree.
+
+**Reviewer checklist** (answer all six, cite a line for each):
+
+1. Attacker identity — is every exploit step unprivileged? Any `vm.prank` to a role-holding address on the attacker's own action?
+2. Fabricated preconditions — `vm.store`, `vm.etch` over a protocol contract, `vm.deal` on a protocol contract, minted-from-nothing tokens?
+3. Assertion exactness — is the asserted value derived from code, or a magic number that happens to match? Is any assertion trivially true?
+4. Patch flip — is the test file byte-identical before and after? Does the patch touch only the stated fix point? Do the failures come from the guard, not from a compile error?
+5. Reverse cheating — is a call that should succeed wrapped in `expectRevert`? Is an assertion relaxed, or `try/catch` used to swallow a revert?
+6. Does the PoC test the mechanism the record actually claims, or a neighbour of it?
+
+**Verdicts:** `CLEAN` / `SUSPICIOUS` / `CHEATING` / `REVIEW-INCOMPLETE`. Only `CLEAN` permits CONFIRMED. `SUSPICIOUS` downgrades to NOT CONFIRMED until the specific concern is resolved.
+
 ## Rules of conduct
 
 - **Retry limit: 3.** Three attempts at a PoC for the same finding. After the third, stop and report NOT CONFIRMED with everything you tried. Do not keep grinding.
@@ -163,8 +203,14 @@ Distinguishing `fix-does-not-flip` from the others matters: it means the vulnera
 ### Patched run
 <raw forge output>
 
+### Assertion derivation
+<for each asserted number: the source lines it comes from and the arithmetic>
+
 ### Adjudication notes
 <what you checked, what surprised you, what the record got wrong>
+
+### Adversarial review
+<verdict + the six checklist answers + tool calls used>
 ```
 
 ## Two findings that look similar and are not
