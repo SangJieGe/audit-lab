@@ -250,3 +250,97 @@ docker images audit-foundry
 1. judging 的 Gate1 必须区分「攻击者获利链」和「受害者受损链」，后者不需要证明攻击者获利；
 2. do-not-report 的「设计内语义」不能用来否「暂停失效」这类功能性 bug，数据集原文没要求资金损失；
 3. 「buffer 回补」这一类机制需要在合并时显式检查：被合并条目的修复点是否在目标条目正文里有对应。
+## 12. 阶段 2 执行记录（verifier，进行中）
+
+**状态**：R032 已收官（v2，CONFIRMED，独立审查 CLEAN）× 2；R016 已返工（v2，CONFIRMED）；
+负例测试完成（R009 / R042，4/4 PASS）。
+
+**测试载体**：`/tmp/verifier-full`（`src/` 为 kinetiq@7f29c917 的干净副本；PoC 在
+`test/poc/`）。`src/StakingManager.sol` 每轮结束都恢复原样，md5 = `f009f36a393e36b2e23dd7dd96ee2a75`。
+
+**容器参数（每轮不变）**：
+```
+docker run --rm --network none --memory 2g --cpus 1 --pids-limit 512 \
+  -v /tmp/verifier-full:/w -w /w audit-foundry:1.10.1 forge test ...
+```
+
+### R032 — StakingManager.confirmWithdrawal — withdrawal-ratio-lock
+
+- **v1 判定 REJECTED，被推翻。** v1 拿"攻击者多拿"当结论，且把两个世界用了不同分母
+  （一边 8,000 kHYPE 一边 10,000），方向整个算反。
+- **v2 判定 CONFIRMED**（`R032-VERDICT-v2.md`，旧 v1 保留不删）。
+- **机制**：`queueWithdrawal` 在排队时把 `stakeRatio` 冻进 `hypeAmount`（`StakingManager.sol:274`）。
+  排队后若发生清算，`StakingAccountant._getExchangeRatio`（`:216`）的比率下降，诚实持有人的
+  8,000 kHYPE 在"世界 A（原代码）"只值 **11,000.249937515621088 HYPE**，而在"世界 B（把确认时
+  按当前比率换算，即 fix）"值 **11,200.199950012497500 HYPE**。
+  差额 `assertEq(fair - actual, 199.750062484378912 ether)` —— 这是诚实持有人的**精确损失**。
+- **两个世界一个基线**：同一测试内 `vm.snapshotState()` → 跑世界 A → `vm.revertToState` →
+  跑世界 B（打补丁），只差固定的那个换算点，其余全同。
+- **打补丁后反转**：同一断言失败于
+  `[FAIL: ACTUAL claimed 1998*1.5 = 2997 ; 2997 != 2797.2]` —— 业务断言失败，不是编译错误。
+- **官方全量回归**：74/74 PASS。
+- **独立审查**：4 轮。第 1 轮抓到「伪造小数精度 / claim-time ratio 叙事 / 声称 no vm.store 却用了」，
+  第 2 轮抓到「FAIR 池子多算了（11,203 而非 11,202.8）导致 199.95」，
+  第 3 轮抓到「199.95 归因错误 + PoC 注释残留旧数」，第 4 轮 **CLEAN**。
+  **教训：没有一次审查是形式主义，每轮都抓到真错。**
+
+### R016 — StakingManager.confirmWithdrawal / batchConfirmWithdrawals — guard-mismatch
+
+- **v2 判定 CONFIRMED**（`R016-VERDICT.md` 已就地重写为 v2 内容，Retries: 3）。
+- **第 2 轮三个欠账本轮全部补上**：
+  1. `assertGt(received, 0)` → 精确 wei。**改的时候立刻抓到第 2 轮藏起来的数**：
+     payout 是 **0.999 ETH**（10 bps 提现费 `L269`），不是 1 ETH。`>0` 断言对 0.001 的差完全无感。
+  2. batch 路径补暂停对照组 `test_control_batchConfirmWithdrawals_withoutPause`：不暂停时付出
+     **同样精确的 0.999 ETH**，逐 wei 相等 → 暂停是两个世界唯一差异。
+  3. 修正第 2 轮 VERDICT 第 45-46 行的不实表述（把一个单笔单入口的 `expectRevert` 说成了
+     两个测试都有的对照组）。
+- **打补丁后**：两条漏洞断言 FAIL 于 `Withdrawals are paused`，**对照组与资金测试仍 PASS** ——
+  证明补丁只切断暂停态付款，不影响正常出金。这是第 2 轮缺失的证据。
+- **官方全量回归**：74/74 PASS。
+
+### 负例测试 — Gate 1 中被否且引用具体代码行的记录
+
+**选取口径（严格按定义，不是自己设计异常输入）**：`dedup-map.csv` 中
+`destination == reject` ∧ `gate` 以 `gate1-attack-execution` 开头 ∧ `reason` 引用 `L###`，
+按 uid 取前 2 条，跳过 R016 / R032 → **R009**（`stake`）与 **R042**（`queueWithdrawal`）。
+
+Gate 1 是「攻击不成立」（可执行主张，测试能证伪）；Gate 3（需特权）/ Gate 4（无损失）
+是威胁模型判断，测试无法证伪，故不在选取范围。
+
+- **R009**：`test_R009_rejectedStake_movesNothing`（被拒的 stake 四个计数器全不动）+
+  `test_R009_successfulStake_mintEqualsBooking`（成功路径 mint 与记账增量严格相等）。
+- **R042**：`test_R042_queuedAmountIsFrozen_ratioMovesSymmetrically`（用真实
+  `reportRewardEvent` / `reportSlashingEvent` 上下移动比率，排队额纹丝不动 → 冻结是对称的，抢跑无从获利）+
+  `test_R042_exitIsDelayGated_noFastFrontRun`（7 天差 1 秒仍拒）。
+- **结果**：4/4 PASS（未打补丁即通过 = 攻击确实不成立）。
+- **踩到的两个真坑**（已写进 `poc-negative/NEGATIVE-TESTS.md`）：
+  1. `confirmWithdrawal` 对"延迟未到"不报专用错，`_processConfirmation:382` 返回 0，
+     `:304` 统一报 `No valid withdrawal request`。断言必须写真实错，不能写直觉错。
+  2. `reportSlashingEvent` 数额不能超过 `totalStaked`，否则 `_getExchangeRatio:216`
+     的 `totalStaked + rewards - totalClaimed - slashing` 下溢 panic。
+
+### SKILL.md 新增两条铁律（commit `31f395a` 后追加于本文件同批）
+
+1. **结论必须由受害方的反事实对照得出**：两个世界一个基线、同一人群同一分母、
+   事件后池子按各自真实状态重算、`assertEq(fair - actual, EXACT_WEI)` 精确断言、
+   写清哪个角色哪个函数推动了数字、付款资金从哪来。
+2. **审查子代理必须独立复算**：只从日志复算头号数字、核方向、核两世界同分母、
+   核 cheatcode 是否 load-bearing、核补丁翻转的是业务断言不是编译错误；
+   只复述候选者数字的审查不算审查。
+
+### 阶段 2 待办
+
+- [ ] R032 / R016 之外，把 `dedup-map.csv` 中 destination=report 的其余条目跑完
+      （按 uid 顺序，每条最多重试 3 次）。
+- [ ] 每条都要走完整流程：PoC → 未打补丁 PASS → 打补丁 FAIL → 官方全量回归 → 独立审查 CLEAN → VERDICT。
+- [ ] 全部跑完后汇总「CONFIRMED / NOT CONFIRMED」并对照第 10 节 dev-set 规则。
+
+---
+
+## 13. 变更日志（续）
+
+- **2026-12-01（第五次）**：阶段 2 verifier 实跑。
+  - `31f395a`：R032 v2 判定 CONFIRMED（推翻 v1 的 REJECTED）。
+  - `42bbfe5`：R016 v2（精确 wei 断言 + batch 对照组 + 修正第 2 轮不实表述）。
+  - `6b8d6a4`：负例测试 R009 / R042（Gate 1 被否且引用代码行的前两条），4/4 PASS。
+  - `verifier/SKILL.md` 增补两条铁律：受害方反事实对照、审查须独立复算。
