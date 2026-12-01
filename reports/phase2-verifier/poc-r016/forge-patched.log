@@ -1,0 +1,8 @@
+[PASS] test_fundingPath_reallyFundsContract() (gas: 294240)
+[FAIL: Withdrawals are paused] test_vulnerability_batchConfirmWithdrawals_paysWhilePaused() (gas: 735170)
+[FAIL: Withdrawals are paused] test_vulnerability_confirmWithdrawal_paysWhilePaused() (gas: 817509)
+Suite result: FAILED. 1 passed; 2 failed; 0 skipped; finished in 10.73ms (1.91ms CPU time)
+Encountered 2 failing tests in test/poc/PoC_R016.t.sol:PoC_R016_Test
+[FAIL: Withdrawals are paused] test_vulnerability_batchConfirmWithdrawals_paysWhilePaused() (gas: 735170)
+[FAIL: Withdrawals are paused] test_vulnerability_confirmWithdrawal_paysWhilePaused() (gas: 817509)
+Encountered a total of 2 failing tests, 1 tests succeeded

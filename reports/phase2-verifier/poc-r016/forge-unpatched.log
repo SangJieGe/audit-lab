@@ -1,0 +1,4 @@
+[PASS] test_fundingPath_reallyFundsContract() (gas: 294240)
+[PASS] test_vulnerability_batchConfirmWithdrawals_paysWhilePaused() (gas: 844231)
+[PASS] test_vulnerability_confirmWithdrawal_paysWhilePaused() (gas: 926308)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 15.62ms (2.72ms CPU time)
