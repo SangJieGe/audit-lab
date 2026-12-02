@@ -1,0 +1,3 @@
+name	code4rena_iq-ai_2025_03
+mode	plain
+files	src/Agent.sol src/AgentFactory.sol src/AgentRouter.sol src/AIToken.sol src/BootstrapPool.sol src/LiquidityManager.sol src/TokenGovernor.sol

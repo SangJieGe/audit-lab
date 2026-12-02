@@ -1,0 +1,72 @@
+FINDING | contract: LiquidityManager | function: getMaxSell | bug_class: wrong-formula | group_key: LiquidityManager | getMaxSell | wrong-formula
+path: moveLiquidity -> addLiquidityToFraxsweap loop -> getMaxSell(liquidityAmount, currencyAmount, reserveAgentTokens, reserveCurrency) -> maxSell = 0 -> agent-token-to-currency swap is skipped -> pool price stays far from the bootstrap price
+proof: The comment says to solve (reserveOut-y)*(reserveIn+x)=reserveIn*reserveOut, where reserveOut is the output reserve and reserveIn is the input reserve. The code computes prod = sqrt(reserveOut*reserveIn)*sqrt((reserveOut+tokenOut)*(reserveIn+tokenIn)) and minus = reserveIn*tokenOut + reserveOut*reserveIn, then divides (prod-minus) by (reserveOut+tokenOut). The correct solution is x = tokenIn - reserveIn - reserveOut + sqrt((reserveOut+tokenOut)*(reserveIn+tokenIn)) for tokenOut = tokenIn*reserveOut/reserveIn. Correctness also requires sqrt(rOut*rIn)*sqrt((rOut+tOut)*(rIn+tIn)) > rIn*tOut + rOut*rIn. For rIn = 100e18 and rOut = 100e18, this holds. For rIn = reserveAgentTokens = 40e18 and rOut = reserveCurrency = 160e18, this fails. prod = 80e18*141.42e18 = 1.131e22; minus = 40e18*160e18 + 160e18*40e18 = 1.28e22. prod-maxSell < 0, so maxSell stays 0. Swap amount is 0 on three rounds, final mint adds token amount with unbalanced ratio by design, no swap occurs; price remains skewed so the agent receives LP at wrong ratio.
+
+FINDING | contract: LiquidityManager | function: getMaxSell | bug_class: integer-division-precision | group_key: LiquidityManager | getMaxSell | integer-division-precision
+path: sqrt(precision loss) -> sqrt(reserveOut*reserveIn) rounds down ~sqrt scale before multiplying by sqrt((reserveOut+tokenOut)*(reserveIn+tokenIn)) -> result error
+proof: Math.sqrt returns floor(sqrt(x)) (Uniswap V2 style). prod = floor(sqrt(A*x)) * floor(sqrt(B*y)). true product = sqrt(A*B*x*y). Relative error grows ~2/sqrt(min value). In test scenario (result 0.493830163797115618e18 from 2e18,1e18,100e18,100e18), test asserts a specific point but the sqrt of 10000e36 = 1e20e18 is exactly representable.
+
+LEAD | contract: LiquidityManager | function: getMaxSell | bug_class: wrong-formula
+code_smells: The formula is unsigned and treats A = reserveOut*reserveIn and B = (reserveOut+tokenOut)*(reserveIn+tokenIn) with different units. test_getMaxSell asserts a hardcoded value from the same formula, so it does not check against a true solver.
+description: The code comments give one quadratic solution, but the implementation computes a different expression. We did not confirm which swap direction the comment intends.
+
+FINDING | contract: LiquidityManager | function: moveLiquidity | bug_class: unsafe-sqrt-premultiplier | group_key: LiquidityManager | moveLiquidity | unsafe-sqrt-premultiplier
+proof: getMaxSell squares values internally (reserveOut*reserveIn and (reserveOut+tokenOut)*(reserveIn+tokenIn)) so `prod` and `minus` are in 1e36 scale; Math.sqrt(x) from dev-fraxswap computes y = floor(x) and returns y * 1e18 rounded down via approximation.
+
+LEAD | contract: LiquidityManager | function: moveLiquidity | bug_class: slippage-bypass
+code_smells: amountToBamm = LP balance * shareToBamm/10_000, but `bamm.mint(agent, amountToBamm)` is called after `fraxswapPair.approve(address(bamm), amountToBamm)`. If the BAMM mints LP proportionally (x*y=k), passing amountToBamm as LP token amount may differ from BAMM's expected token input units.
+description: The code passes Fraxswap LP-token amounts to bamm.mint, and IBAMM.mint's unit is not proven from the interface in this bundle.
+
+LEAD | contract: BootstrapPool | function: maxSwapAmount | bug_class: fee-accounting
+code_smells: maxSwapAmount for agentToken input calls getAmountIn(balance - feeEarned, currencyToken). getAmountIn for _tokenOut == currencyToken assigns (_reserveOut, _reserveIn)=getReserves(), so _reserveOut = currency reserve and _reserveIn = agent reserve. But the function returns the amount of input token (agent) needed to get `_amountOut` currency. It then only checks balance - feeEarned (currency) as amountIn.
+description: The variable naming and units in maxSwapAmount are inconsistent with getAmountIn's output unit. We did not confirm the revert path.
+
+LEAD | contract: BootstrapPool | function: getAmountOut | bug_class: reserve-underflow
+code_smells: getReserves computes _reserveAgentToken = agentToken.balanceOf(this) - agentTokenFeeEarned; if a buyer transfers agent tokens directly to the pool (donation) this can grow but not underflow; however currencyTokenFeeEarned += _amountIn - (_amountIn*fee)/10_000 happens before safeTransferFrom, so if the token has transfer fee, actual balance < feeEarned, and getReserves may underflow.
+description: The fee counter adds the discount before the transfer, so a fee-on-transfer currency token makes balanceOf < currencyTokenFeeEarned, and getReserves underflows.
+
+LEAD | contract: BootstrapPool | function: getAmountIn | bug_class: wrong-reserve-direction
+code_smells: In getAmountIn for _tokenOut == currencyToken, `(_reserveOut, _reserveIn) = getReserves()`. getReserves returns (currency, agent). So _reserveOut = currency (the token being bought), _reserveIn = agent. Formula amountIn = amountOut * reserveIn * 1e4 / ((reserveOut - amountOut)*fee). This is correct V2 form: amountIn of the in-token for amountOut of _tokenOut. But for _tokenOut == currencyToken, _reserveOut = currency, _reserveIn = agent - correct. For _tokenOut == agentToken, (_reserveIn, _reserveOut) = (currency, agent) so _reserveOut = agent - correct.
+description: The directional assignment in getAmountIn is internally consistent. We found no defect in direction, only in naming.
+
+FINDING | contract: AIToken | function: constructor | bug_class: decimal-mismatch
+group_key: AIToken | constructor | decimal-mismatch
+proof: INITAL_SUPPLY = 100_000_000 * 10**18 with 18 decimals. AIToken inherits ERC20 (default 18 decimals) and does not override decimals(). ERC20Votes and ERC20Permit do not change this. So 100_000_000e18 = 1.0e26 fits in uint256.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: check-wrong-variable
+group_key: TokenGovernor | setProposalThresholdPercentage | check-wrong-variable
+code_smells: `if (proposalThresholdPercentage > 1000)` checks the current stored value, not the incoming `_proposalThresholdPercentage` parameter, so a governor call can set proposalThresholdPercentage to any uint32 value above 1000.
+description: The bound check tests the old stored percentage and ignores the new argument. We did not confirm that a passing governor proposal is required.
+
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: check-wrong-variable
+group_key: TokenGovernor | setProposalThresholdPercentage | check-wrong-variable
+path: Governor.execute -> setProposalThresholdPercentage(_p) with _p = 4_000_000_000 -> check `proposalThresholdPercentage > 1000` reads stored 1 -> passes -> proposalThresholdPercentage = 4_294_967_295 -> proposalThreshold = totalSupply * 4.29e9 / 1e4 -> huge, blocks every proposer
+proof: proposalThresholdPercentage starts at 1 and 1 > 1000 is false, so the guard passes for any argument. The stored field is set to _proposalThresholdPercentage unchecked. With _p = 2_000_000_000, proposalThreshold = totalSupply*2e9/1e4 = totalSupply*2e5, which exceeds totalSupply. No account can meet it.
+
+FINDING | contract: TokenGovernor | function: proposalThreshold | bug_class: division-rounding-to-zero
+group_key: TokenGovernor | proposalThreshold | division-rounding-to-zero
+proof: Return (totalSupply * 1) / 10_000. With the AIToken supply of 1e26, this is 1e22, not zero. But if a governor token has totalSupply below 10_000 units (small decimals or partial burns) the product / 10_000 is 0, so any caller proposes.
+
+LEAD | contract: TokenGovernor | function: setVotingPeriod | bug_class: inconsistent-units
+code_smells: vote delay and vote period use seconds (`2 minutes` = 120). VotingPeriodInSeconds defaults to 5 minutes, below the setter minimum of 3 days. The setter rejects below 3 days but the stored initial value is 5 minutes.
+description: The constructor value is 5 minutes, while the setter requires at least 3 days. The state is inconsistent until the governor changes it.
+
+LEAD | contract: BootstrapPool | function: phantomAmount | bug_class: precision-loss
+code_smells: phantomAmount = (_initialPrice * _bootstrapAmount)/1e18. If _initialPrice < 1e18/1 or _bootstrapAmount is small, phantomAmount truncates and the price starts below the configured value.
+description: The phantom reserve divides by 1e18 and rounds down, so a low initial price starts the pool below the configured price. The magnitude of the loss remains unverified.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: rounding-share
+code_smells: mintToDAOAmount = totalSupply*mintToDAO/10_000 and mintToAgentAmount = totalSupply*mintToAgent/10_000. initialLiquidity = totalSupply - both. remainders are added to liquidity, so it is consistent. No defect found.
+description: The three amounts sum to totalSupply with remainders in liquidity. The calculation is consistent.
+
+LEAD | contract: AgentRouter | function: buy | bug_class: slippage-check-after-transfer
+code_smells: `_minAmountOut` is checked after the swap completes and after `_recipient` receives funds. The check reverts the whole transaction, so funds return, but `fraxswapPair.sync()` and the swap happen before the check. No exploit but wasted gas.
+description: The minimum-output check runs after the swap, so a failed check reverts after the pair already moved. Reverting undoes the swap.
+
+LEAD | contract: LiquidityManager | function: moveLiquidity | bug_class: price-manipulation
+code_smells: price = bootstrapPool.getPrice() reads the spot reserves and uses them to size liquidityAmount. A caller can push the price with a buy just before moveLiquidity, so liquidityAmount = currency*1e18/price shrinks.
+description: moveLiquidity sizes the LP from the current spot price of the bootstrap pool, so an attacker who buys just before moveLiquidity changes the token amount added. We did not confirm the gain.
+
+LEAD | contract: LiquidityManager | function: addLiquidityToFraxsweap | bug_class: loss-on-swap
+code_smells: The min-mint uses liquidityAmount/1_000_000 and currencyAmount/1_000_000, but if either is below 1_000_000 the division truncates to zero and mint reverts with insufficient liquidity. A pool with small initialLiquidity cannot migrate.
+description: The division by 1_000_000 truncates to zero for small amounts. We did not confirm the minimum initialLiquidity a user can set.

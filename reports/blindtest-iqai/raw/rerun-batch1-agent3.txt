@@ -1,0 +1,11 @@
+LEAD | contract: BootstrapPool | function: moveLiquidity | bug_class: unguarded-caller | group_key: LiquidityManager | moveLiquidity | unguarded-caller
+code_smells: `LiquidityManager.moveLiquidity()` has no caller check and no `initialized` guard. `agentManager` is not public on `AgentFactory`, so an outside caller cannot easily find the manager address. The manager is created with `owner = address(this)` (the factory), so `LiquidityManager(owner).targetCCYLiquidity()` and `setAgentStage` only work when the factory is the caller.
+description: An attacker who finds a live LiquidityManager address can call moveLiquidity, send the residual agent and currency token balances to the Agent, and pay the gas. I did not prove how an attacker learns the address in production.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: creation-dos | group_key: AgentFactory | createAgent | creation-dos
+code_smells: `deployLiquidityManager` uses `salt = agents.length`, and the address depends on `_initialPrice`, `targetCCYLiquidity`, `tradingFee`, `mintToDAO` and `mintToAgent`. A griefer who learns the next settings front-runs `createAgent` with the same constructor values. The pair created by `addLiquidityToFraxswap` has fixed factory, currency and token addresses.
+description: An attacker can run createAgent first with the same settings and make every later createAgent revert on the create2 address collision. I did not confirm the revert path with a fork test.
+
+LEAD | contract: BootstrapPool | function: getAmountOut | bug_class: fee-on-transfer-mismatch | group_key: BootstrapPool | getAmountOut | fee-on-transfer-mismatch
+code_smells: `buy` and `sell` trust `_amountIn` for the fee and the reserve math. They never measure the received balance. A fee-on-transfer `currencyToken` makes `currencyTokenFeeEarned` larger than the real balance, and the `INSUFFICIENT_LIQUIDITY` require fires on every sell.
+description: A fee-on-transfer currencyToken breaks the sell path, so the pool keeps the agent tokens that users try to sell. I did not prove it because the currency is set by the owner.

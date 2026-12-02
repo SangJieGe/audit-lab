@@ -1,0 +1,69 @@
+FINDING | contract: LiquidityManager | function: moveLiquidity | bug_class: unbounded-share-transfer | group_key: LiquidityManager | moveLiquidity | unbounded-share-transfer
+path: any caller -> LiquidityManager.moveLiquidity() -> bootstrapPool.kill() sends all pool tokens to LiquidityManager (owner = AgentFactory) -> after addLiquidityToFraxswap, agentToken.safeTransfer(agent, full balance) and currencyToken.safeTransfer(agent, full balance) moves the AgentFactory's earned DEX and bootstrap fees to the Agent, then AgentFactory.setAgentStage(agent,1) runs.
+proof: BootstrapPool.owner is set to msg.sender in the constructor = LiquidityManager. LiquidityManager.owner = _owner = address(AgentFactory) (AgentFactory.sol deploy passes address(this)). BootstrapPool.kill() line 974-975 sends all agentToken and currencyToken to LiquidityManager. moveLiquidity lines 1215-1216 then safeTransfer the entire balance to `agent`. Nothing returns currency to AgentFactory, the economic owner of those fees. AgentFactory.creationFee and tradingFee accrue to the factory, but the factory receives back zero after each migration.
+description: The migration sends the factory's bootstrap fees to the Agent and the factory keeps none.
+fix: Send the currencyToken balance to AgentFactory(owner) and keep only the Agent token transfer to the Agent.
+
+FINDING | contract: Agent | function: setStage | bug_class: stage-raise-only-creates-asymmetry | group_key: Agent | setStage | stage-raise-only-creates-asymmetry
+path: TokenGovernor (owner of Agent after createAgent) -> Agent(proxy)... calls factory.setAgentStage? No - Agent.setStage is onlyFactory. Factory.setAgentStage(address,uint256) is callable by msg.sender==owner() OR msg.sender==agentManager[_agent] when _stage==1.
+proof: AgentFactory.setAgentStage line 566-570 has no onlyOwner but gates on `msg.sender == owner() || (msg.sender == agentManager[_agent] && _stage == 1)`. agentManager[_agent] is the LiquidityManager, which any caller can drive by calling moveLiquidity(). moveLiquidity is unguarded and calls AgentFactory(owner).setAgentStage(agent,1) at line 1219. Combined with the guard's second clause, the caller path authorization and the economic end-criterion interact: any user who pushes the pool past targetCCYLiquidity (line 1201-1203: `_reserveCurrencyToken >= targetCCYLiquidity || _reserveCurrencyToken >= factoryTargetCCYLiquidity`, and factory default factoryTargetCCYLiquidity is unset=0 so the second clause is always true) makes moveLiquidity pass and calls setAgentStage.
+description: Any caller moves the agent to stage 1, because the end-criterion accepts zero factory liquidity.
+fix: Require a real, non-zero target and restrict moveLiquidity to the factory or the agent owner.
+
+FINDING | contract: AgentFactory | function: moveLiquidity-end-criterion | bug_class: zero-threshold-passes-check | group_key: AgentFactory | moveLiquidity | zero-threshold-passes-check
+path: attacker -> LiquidityManager.moveLiquidity() -> require(_reserveCurrencyToken >= targetCCYLiquidity || _reserveCurrencyToken >= factoryTargetCCYLiquidity) -> factoryTargetCCYLiquidity defaults to 0 -> 0 >= 0 true -> bootstrapPool.kill() and stage set.
+proof: AgentFactory.targetCCYLiquidity is a state var with no initializer; default 0. setTargetCCYLiquidity is optional and only-callable by admin; if admin never sets it, factoryTargetCCYLiquidity == 0 in LiquidityManager.moveLiquidity line 1200. `_reserveCurrencyToken >= 0` is always true, so the end-criterion check is defeated and any caller can kill the bootstrap pool immediately after it is deployed, before any buy. This forces migration at initLiquidity price with `currencyAmount = currencyToken.balanceOf(liquidityManager)`, which is 0, so addLiquidityToFraxswap mints a pair with 0 currency and liquidityAmount tokens = 0 currency reserve. Price collapses to zero.
+description: An unset target makes the end-criterion true at zero, so any caller kills the pool at launch.
+fix: Revert when factoryTargetCCYLiquidity is zero, or require `_reserveCurrencyToken > 0` explicitly.
+
+FINDING | contract: TokenGovernor | function: proposalThreshold | bug_class: threshold-past-timestamp-reverts | group_key: TokenGovernor | proposalThreshold | threshold-past-timestamp-reverts
+path: any caller -> Governor.propose() -> proposalThreshold() -> token().getPastTotalSupply(Time.timestamp() - 1) -> for the first block on chain timestamp-1 has no checkpoint -> revert (or returns 0).
+proof: AgentFactory deploys AIToken then immediately deploys governor. The AIToken ERC20Votes checkpoints at `clock()` = Time.timestamp() on _mint in the constructor (initial mint to factory). proposalThreshold line 1416 calls `token().getPastTotalSupply(Time.timestamp() - 1)`. getPastTotalSupply reverts with "ERC5805: future lookup" only for future time; for `timestamp-1` before the first checkpoint time it reverts "ERC5805: no checkpoint". Also the check is inconsistent with `propose` semantics: Governor uses `clock()` (timestamp) and checks a past value, but the function never guards stage 0 first for the arithmetic path - if agent.stage()==0 it returns max, so propose is blocked until stage 1. After stage 1 this returns supply-based threshold. Not the primary seam.
+code_smells: `proposalThresholdPercentage` set via setProposalThresholdPercentage checks `if (proposalThresholdPercentage > 1000)` using the OLD stored value, not the incoming `_proposalThresholdPercentage`. So a value of 9999 passes when the stored value is small; the max-10% check never applies to the new value. Not verified on-chain for impact but the check reads the wrong variable.
+description: The threshold setter checks the stored value, not the new one, so it accepts any percentage.
+fix: Change the check to `if (_proposalThresholdPercentage > 1000) revert InvalidThreshold();`.
+
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-check | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-check
+path: governor proposal -> call TokenGovernor.setProposalThresholdPercentage(uint32) with self -> check `if (proposalThresholdPercentage > 1000)` reads the stored value -> if stored is 1, a new value of 9999 passes -> proposalThreshold becomes 9999/10000 = 99.99% of supply.
+proof: Line 1423: `if (proposalThresholdPercentage > 1000) revert InvalidThreshold();` compares the current storage var `proposalThresholdPercentage`, not the parameter `_proposalThresholdPercentage`. Initial stored value is 1 (line 1380). A proposal that sets `_proposalThresholdPercentage = 9999` passes the guard because `1 > 1000` is false. The comment "Max 10%" is not enforced.
+description: The setter checks the old threshold value, so the governor accepts any new percentage, up to all supply.
+fix: Test the parameter `_proposalThresholdPercentage > 1000` in the guard.
+
+LEAD | contract: BootstrapPool | function: buy | bug_class: fee-accounting-asymmetry | group_key: BootstrapPool | buy | fee-accounting-asymmetry
+code_smells: `currencyTokenFeeEarned += _amountIn - (_amountIn * fee) / 10_000;` in buy credits fee on the GROSS input. But getReserves subtracts currencyTokenFeeEarned from balance, and the K invariant on buy needs the full _amountIn added to reserve. The amountOut already uses fee in getAmountOut (amountIn*fee denominator). Double counting of fee: `phantomAmount + balance - currencyTokenFeeEarned` reduces reserve by the fee a second time relative to the LP formula. Sell side mirrors this with `agentTokenFeeEarned`. Whether the net reserve math leaves the pool under-collateralized at migration was not traced to a concrete loss.
+description: The pool subtracts fees twice, once in getAmountOut and once in getReserves, so a seller may take more currency than the pool tracks.
+
+LEAD | contract: AgentRouter | function: buy/sell | bug_class: min-out-checked-after-transfer | group_key: AgentRouter | buy | min-out-checked-after-transfer
+code_smells: `_amountOut < _minAmountOut` is checked at the end of the function (line 763, 804) AFTER the tokens are already transferred to the recipient. On the Fraxswap branch, the swap executes and delivers output before the reverting check. Because the whole call reverts on low output, this is safe in isolation, but the transaction still performs the swap, so mev sandwich can execute it; the recipient gets output only if the trade succeeds. The `getAmountOut` view is non-view and calls `sync()`, exposing it to manipulation between quote and execution.
+description: The router checks minimum output after the swap, so a caller cannot protect against slippage between the quote and the trade.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: fee-on-transfer-underaccounting | group_key: AgentFactory | createAgent | fee-on-transfer-underaccounting
+code_smells: `currencyToken.transferFrom(msg.sender, address(this), creationFee)` does not check received amount; the factory charges the nominal creationFee but a fee-on-transfer currency leaves the factory holding creationFee minus fee. Also `_amountToBuy` path approves bootstrapPool for `_amountToBuy` read from msg.sender but factory balance may be short if transfer has a fee. Standard tokens unaffected.
+description: The factory assumes currencyToken transfers the full amount, but a fee-on-transfer currency shortchanges the factory, so I did not verify this on the deployed token.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: ascii-to-supply-frontrun-dos | group_key: AgentFactory | createAgent | ascii-to-supply-frontrun-dos
+code_smells: create2 salts use `agents.length` for agent, governor and LiquidityManager. `agent.transferOwnership(governance)` requires governance to accept? No - Agent uses single-step Ownable, so transfer is immediate. But `agent.transferFrom(address(this), address(governance), 0)` requires governance to be a valid receiver. If governance has no onERC721Received, ERC721 transfer reverts, so createAgent always reverts and the factory can never create an agent. Unverified whether the deployed governor bytecode includes a receiver.
+description: The factory moves the agent NFT to the governor, so createAgent fails when the governor rejects the transfer.
+
+LEAD | contract: LiquidityManager | function: addLiquidityToFraxswap | bug_class: mint-directed-to-pair-address | group_key: LiquidityManager | addLiquidityToFraxswap | mint-directed-to-pair-address
+code_smells: On the create-pair branch, `fraxswapPair.mint(address(this))` after directly transferring both tokens to the pair address. In UniswapV2/Fraxswap, the pair computes liquidity from its own balance minus reserves, so direct transfers followed by `mint(to)` work. But the code never issues a min-liquidity lock, and the first mint uses `liquidityAmount` computed as `(currencyAmount*1e18)/price`, which can produce a different ratio than `currencyAmount`, leaving unpaired tokens stuck. Not traced to a concrete loss.
+description: The first mint can leave unpaired tokens in the pair that nobody can withdraw.
+
+LEAD | contract: Agent | function: setProxyImplementation | bug_class: three-way-default-impl-swap | group_key: Agent | setProxyImplementation | three-way-default-impl-swap
+code_smells: `_implementation()` falls back to `factory.defaultProxyImplementation()`. The factory owner can change the default at any time via `setDefaultProxyImplementation` with no whitelist check (unlike setProxyImplementation which checks allowedProxyImplementation). So all agents that never set a proxyImplementation delegate to whatever the factory owner sets. Combined with Agent's own storage (ERC721/owner), the delegatecall executes in the agent's context.
+description: The factory owner can point every agent without a proxy to any address, so an agent user trusts the factory owner for the agent's logic.
+seam: access x asymmetry
+actor: AgentFactory owner
+proof: Agent._implementation line 182-186 returns factory.defaultProxyImplementation() when proxyImplementation==0. AgentFactory.setDefaultProxyImplementation (line 548) has onlyOwner and NO allowedProxyImplementation check. Agent is Proxy and delegatecalls to it for every non-native selector.
+
+LEAD | contract: BootstrapPool | function: getPrice | bug_class: phantom-inclusion-in-migration-price | group_key: BootstrapPool | getPrice | phantom-inclusion-in-migration-price
+code_smells: `getPrice` returns `(phantomAmount + realCurrency) / agentReserve`, but `moveLiquidity` adds only `currencyToken.balanceOf(this)` as liquidity and nets phantom out of the end criterion.
+description: The migration liquidity amount comes from a price that includes `phantomAmount`, so the Fraxswap listing price is higher than the real pool ratio. We did not prove that this mispricing is exploitable beyond initial arbitrage.
+
+LEAD | contract: AgentRouter | function: buy | bug_class: missing-approval-reset | group_key: AgentRouter | buy | missing-approval-reset
+code_smells: `forceApprove(address(bootstrapPool), _amountIn)` and `forceApprove` on `bootstrapPool` remain after the buy returns.
+description: The router keeps a live allowance to each bootstrap pool after every buy. We did not find a function in the pool that spends this allowance without a matching transfer.
+
+LEAD | contract: BootstrapPool | function: maxSwapAmount | bug_class: unaccounted-phantom-in-cap | group_key: BootstrapPool | maxSwapAmount | unaccounted-phantom-in-cap
+code_smells: `maxSwapAmount(agentToken)` uses `getAmountIn(currencyToken.balanceOf(this) - currencyTokenFeeEarned, ...)`. It omits `phantomAmount` from the output reserve, while `getAmountOut` includes it.
+description: The cap on the sell amount differs from the reserve the sell path uses. We did not find a caller that uses the cap to bound a real swap.

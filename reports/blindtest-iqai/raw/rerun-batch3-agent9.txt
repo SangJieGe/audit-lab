@@ -1,0 +1,55 @@
+FINDING | contract: AgentFactory | function: createAgent | bug_class: permit-accounting-decimals | group_key: AgentFactory | createAgent | permit-accounting-decimals
+path: deployer calls createAgent -> AIToken mints 1e26 to factory -> mintToDAO/MintToAgent computed on totalSupply
+proof: INITAL_SUPPLY = 100_000_000e18; initialPrice and targetCCYLiquidity are unscaled raw values (LiquidityManager.initializeBootstrapPool passes initialPrice straight to BootstrapPool, where phantomAmount = initialPrice*initialLiquidity/1e18 assumes initialPrice is 1e18-scaled).
+description: The factory sets initialPrice and targetCCYLiquidity without bounds, so the owner sets any value and the bootstrap pool starts at that price.
+fix: Add a minimum and maximum bound to setInitialPrice and setTargetCCYLiquidity.
+
+FINDING | contract: BootstrapPool | function: buy | bug_class: phantom-reserve-accounting | group_key: BootstrapPool | buy | phantom-reserve-accounting
+path: buyer calls buy(amountIn) -> getAmountOut uses getReserves -> phantomAmount added to currency reserve
+proof: getReserves returns _reserveCurrencyToken = phantomAmount + balance - feeEarned, but no actual currency backs phantomAmount, so the pool prices token sells against currency it does not hold.
+description: The pool counts phantomAmount as real currency, so a seller gets more currency than the pool holds and the sell reverts on the balance check.
+fix: Remove the phantomAmount from the currency reserve used for sell pricing.
+
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-check | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-check
+path: governance proposal calls setProposalThresholdPercentage(5000) -> check reads the old value -> new 50% threshold stored
+proof: line 1423 tests `proposalThresholdPercentage > 1000` (the current value) instead of the argument `_proposalThresholdPercentage`; call with _proposalThresholdPercentage = 9000 while current is 1 passes and sets 9000.
+description: The setter checks the stored percentage instead of the new argument, so the governor sets any threshold above its stated maximum.
+fix: Change the condition to compare `_proposalThresholdPercentage` against 1000.
+
+FINDING | contract: AgentRouter | function: getAmountOut | bug_class: missing-bootstrap-fallback | group_key: AgentRouter | getAmountOut | missing-bootstrap-fallback
+path: caller quotes getAmountOut -> bootstrapPool.getAmountOut(_amountIn, _tokenIn) -> pool is killed -> panic 0x11 instead of Fraxswap quote
+proof: getAmountOut(x, address(currencyToken)) has `require(_amountIn > 0 && _reserveIn > 0 && _reserveOut > 0)` at line 1005; a killed pool keeps its reserves so the function reaches `_amountIn * fee` with fee read correctly, but `getReserves` on a killed pool may return 0 after kill sweeps balances: kill transfers all balances, so _reserveAgentToken = 0 - feeEarned underflows or _reserveCurrencyToken = phantomAmount > 0. After kill, agentToken.balanceOf = 0 and agentTokenFeeEarned = 0, so _reserveAgentToken = 0 and require fails -> revert.
+description: The quote path calls the killed bootstrap pool and reverts, so a user cannot preview a Fraxswap trade after liquidity moves.
+fix: Check `bootstrapPool.killed()` in getAmountOut before the pool quote and route to Fraxswap, as buy and sell do.
+
+FINDING | contract: BootstrapPool | function: getAmountIn | bug_class: divisor-underflow | group_key: BootstrapPool | getAmountIn | divisor-underflow
+path: caller calls maxSwapAmount(agentToken) -> getAmountIn(balance - feeEarned, currencyToken) -> _amountOut may equal or exceed _reserveOut -> `(_reserveOut - _amountOut)` underflow
+proof: maxSwapAmount passes `currencyToken.balanceOf(this) - currencyTokenFeeEarned` as _amountOut; _reserveOut for tokenOut==currencyToken is `(_reserveOut, _reserveIn) = getReserves()` so _reserveOut = phantomAmount + balance - feeEarned, which is greater than the passed amount, but getAmountIn is public and a caller passes _amountOut = _reserveOut, so `_reserveOut - _amountOut` = 0 and the division `_numerator / 0` panics.
+description: getAmountIn divides by zero when the requested output equals the reserve, so a caller who quotes a full-size sell gets a panic instead of a revert message.
+fix: Require `_amountOut < _reserveOut` before the division.
+
+LEAD | contract: TokenGovernor | function: proposalThreshold | bug_class: test-config-in-production | group_key: TokenGovernor | proposalThreshold | test-config-in-production
+code_smells: votingDelayInSeconds = 2 minutes, votingPeriodInSeconds = 5 minutes, proposalThresholdPercentage = 1 (0.01%); setVotingPeriod and setVotingDelay enforce minimums of 3 days and 12 hours, so the deployed values cannot be restored once changed and are below every enforced minimum.
+description: The constructor stores test values for delay and period, and the setters reject those same values, so the deployment starts below its own minimums. We did not confirm whether the deploy script overrides them.
+
+LEAD | contract: TokenGovernor | function: proposalThreshold | bug_class: total-supply-zero-votes | group_key: TokenGovernor | proposalThreshold | total-supply-zero-votes
+code_smells: proposalThreshold reads `token().getPastTotalSupply(Time.timestamp() - 1)`; on a fresh clock the checkpoint at timestamp-1 may be zero, making the threshold zero and letting any holder propose.
+description: The threshold scales with the past total supply, and the first proposal may see a zero supply, so the threshold is zero. We did not trace the ERC20Votes checkpoint at the deploy block.
+
+FINDING | contract: LiquidityManager | function: moveLiquidity | bug_class: permissionless-sweep-price | group_key: LiquidityManager | moveLiquidity | permissionless-sweep-price
+path: any caller calls moveLiquidity -> requires reserveCurrency >= target -> kill -> addLiquidityToFraxswap uses bootstrapPool.getPrice()
+proof: moveLiquidity has no access control; a caller triggers it as soon as `_reserveCurrencyToken >= targetCCYLiquidity`, and price comes from `bootstrapPool.getPrice()` at that moment. A caller who buys agent token just before the call moves the price, so the Fraxswap pair seeds at the attacker's price. getPrice = (_reserveCurrencyToken * 1e18)/_reserveAgentToken where both reserves move on a buy, so the attacker controls the seed ratio.
+description: Any caller starts the migration at the current pool price, so an attacker who trades just before it seeds the Fraxswap pair at a price the attacker chose.
+fix: Take the migration trigger from an owner or the agent, and use the time-weighted price instead of the spot price.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: mint-to-zero-address | group_key: AgentFactory | createAgent | mint-to-zero-address
+code_smells: `mintToDAO` default is 0 and the DAO share transfers to `address(this)` (the factory), not a DAO address; `token.safeTransfer(address(this), mintToDAOAmount)` leaves the tokens in the factory where only `recoverERC20` can move them.
+description: The DAO share goes to the factory contract itself, and no function assigns it to a DAO. We did not find the intended DAO recipient in scope.
+
+LEAD | contract: AgentRouter | function: buy/sell | bug_class: fraxswap-swap-no-k-invariant | group_key: AgentRouter | buy | fraxswap-swap-no-k
+code_smells: after the Fraxswap branch, `fraxswapPair.swap(0, _amountOut, ...)` sends output without a k-invariant check by the router; the pair enforces it, but the router transfers input before the swap and does not verify the pair address is not address(0).
+description: The router uses `getPair` output without a zero-address check, so a missing pair makes the call revert on an empty address. We did not find a path that creates a token with no pair.
+
+LEAD | contract: BootstrapPool | function: addLiquidityToFraxswap | bug_class: mini-mint-rounding | group_key: LiquidityManager | addLiquidityToFraxswap | mini-mint-rounding
+code_smells: `liquidityAmount / 1_000_000` and `currencyAmount / 1_000_000` truncate to zero when the amounts are below 1e6, so the mini mint mints zero liquidity and the swap loop runs on empty reserves.
+description: The mini mint truncates to zero for small liquidity, so the three swap rounds read zero reserves and divide by zero. We did not confirm the minimum initial liquidity that reaches this path.

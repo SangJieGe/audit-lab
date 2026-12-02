@@ -1,0 +1,31 @@
+FINDING | contract: AgentFactory | function: setAgentStage | bug_class: permissionless-stage-bypass | group_key: AgentFactory | setAgentStage | permissionless-stage-bypass
+path: anyone -> LiquidityManager.moveLiquidity() has no access control -> calls AgentFactory.setAgentStage(agent, 1) with msg.sender == LiquidityManager; AgentFactory setAgentStage passes only for owner or agentManager -> owner() == LiquidityManager so check passes -> Agent.setStage(1) executes -> stage becomes 1 even when the bootstrap end-criterion is met by a tiny trade
+proof: LiquidityManager.moveLiquidity() at line 1195 has no modifier. setAgentStage line 567: `msg.sender == owner() || (msg.sender == agentManager[_agent] && _stage == 1)`. During moveLiquidity msg.sender is the LiquidityManager, which is owner() of itself, so the first branch is true. Anyone can call moveLiquidity. The require at 1201 compares reserves against targetCCYLiquidity, so after the pool holds enough currency (or factory target is zero) a third party moves liquidity and flips the stage.
+description: Any caller moves liquidity through moveLiquidity and promotes the agent to stage 1, because that function has no caller check.
+fix: Add an onlyOwner or agent-governance modifier to LiquidityManager.moveLiquidity.
+
+FINDING | contract: LiquidityManager | function: initializeBootstrapPool | bug_class: unguarded-double-seed | group_key: LiquidityManager | initializeBootstrapPool | unguarded-double-seed
+path: anyone -> LiquidityManager.initializeBootstrapPool() has no access control -> second call with fresh AIToken balance seeds a new BootstrapPool with tokens the LiquidityManager received later
+proof: initializeBootstrapPool at line 1187 has no modifier and only guards `initialized`. AgentRouter buys/sells transfer agent tokens between users, not to the manager, so normally the second call reverts on transfer of zero balance only if the manager balance is zero. After moveLiquidity the manager balance is drained, but any later AIToken transfer to the manager, for example a mistaken transfer, permits a second call that creates a new pool paid with those tokens.
+description: Any caller calls initializeBootstrapPool a second time and creates another pool from tokens the manager holds, because the function checks only the flag.
+fix: Add an onlyFactory or onlyOwner modifier to initializeBootstrapPool.
+
+LEAD | contract: BootstrapPool | function: kill | bug_class: direct-owner-manager-mismatch | group_key: BootstrapPool | kill | direct-owner-manager-mismatch
+code_smells: `owner = msg.sender` in the constructor is the LiquidityManager (line 922); `_sweepFees` calls `LiquidityManager(owner).owner()` (line 1051); a direct deployment of BootstrapPool makes that call revert, so sweepFees, kill and getPrice after kill fail. `_sweepFees` runs inside kill before `killed = true`, so a pool owner with a non-LiquidityManager owner blocks kill.
+description: A BootstrapPool that anyone deploys directly uses the caller as owner, and _sweepFees then reads LiquidityManager(owner).owner() and reverts; we did not confirm a caller that profits from this.
+
+LEAD | contract: AgentRouter | function: buy | bug_class: stale-twamm-reserve-pricing | group_key: AgentRouter | buy | stale-twamm-reserve-pricing
+code_smells: `fraxswapPair.sync()` is used to refresh reserves before getAmountOut, but sync calls execVirtualOrders; if newSwapsPaused is true or twammUpToDate is true the reserve may differ from the balance; the router then computes `_amountOut` and calls `swap(_amountOut...)` in the same transaction, and the pair re-checks reserves inside swap.
+description: The router reads amount out after sync and then calls swap, and the pair may change reserves in execVirtualOrders, so the swap can revert or mis-price; we did not confirm the TWAMM state that produces the mismatch.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: create2-salt-collision | group_key: AgentFactory | createAgent | create2-salt-collision
+code_smells: deployAgent, deployGovernor and deployLiquidityManager each use `uint256 salt = agents.length` (lines 379, 408, 428); two agents created in one transaction share a salt but differ by bytecode, so a repeated createAgent with identical name, symbol and url in the same agent index reverts; also `agents.push` runs after all deploys so an inner revert leaves index unchanged.
+description: All three deployers use the agent count as the create2 salt, so a retry at the same index that reuses identical arguments collides; we did not find an attacker-controlled path that forces the collision.
+
+LEAD | contract: AIToken | function: mint | bug_class: mint-past-vote-checkpoint-inflation | group_key: AIToken | mint | mint-past-vote-checkpoint-inflation
+code_smells: mint is onlyOwner where the owner is the Agent, and Agent.transferOwnership moves it to the TokenGovernor; a governance proposal can mint new AIToken to any address after votes are recorded in the current checkpoint.
+description: The governor owns AIToken mint and can add supply after the vote checkpoint, so a passed proposal inflates later quorum; we did not verify the GovernorVotes quorum read against the minted supply.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: bound-checked-on-old-value | group_key: TokenGovernor | setProposalThresholdPercentage | bound-checked-on-old-value
+code_smells: line 1423 checks `proposalThresholdPercentage > 1000` on the old stored value, not on `_proposalThresholdPercentage`, so the new value has no limit; also proposalThreshold reads getPastTotalSupply at Time.timestamp()-1 which reverts if no checkpoint exists at that time.
+description: The setter validates the stored threshold instead of the argument, so the governor can set any threshold; the governor-only caller limits the gain, and we did not find an external trigger.

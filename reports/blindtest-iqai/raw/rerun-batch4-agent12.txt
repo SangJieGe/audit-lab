@@ -1,0 +1,47 @@
+FINDING | contract: AgentRouter | function: buy | bug_class: wrong-token-in-swap-quote | group_key: AgentRouter | buy | wrong-token-in-swap-quote
+seam: execution x periphery
+trace: caller -> AgentRouter.buy(_agentToken, _amountIn, _minAmountOut, _recipient) -> bootstrapPool.killed() true -> fraxswapPair.getPair -> fraxswapPair.sync() -> fraxswapPair.getAmountOut(_amountIn, address(currencyToken)) -> fraxswapPair.swap(0, _amountOut, _recipient, "")
+violated_principle: The router must send the agent token to the recipient in the same amount that it quotes from the Fraxswap pair.
+proof: The Fraxswap pair returns zero for this quote. FraxswapPair.getAmountOut selects reserves by `tokenIn == token0 ? (reserve0, reserve1) : (reserve1, reserve0)` (FraxswapPair.sol:228). AgentFactory.registery maps tokenAgent[token] = agent, so factory.tokenAgent(_agentToken) is more than zero only when _agentToken is the agent token. The call passes the currency token as tokenIn. In addLiquidityToFraxswap (LiquidityManager.sol:140) the pair gets token0=currencyToken and token1=agentToken, so the pair sorts tokenIn=token1 and quotes the reverse direction. `swap(0, 0, ...)` then reverts with InsufficientOutputAmount (FraxswapPair.sol:388). Agents whose bootstrap pool is killed cannot buy through the router at all.
+description: The killed-pool branch of `buy` prices the swap with the currency token, so every buy of a migrated agent reverts.
+fix: Pass `_agentToken`, not `address(currencyToken)`, to `fraxswapPair.getAmountOut` in the killed-pool branch.
+
+FINDING | contract: AgentRouter | function: sell | bug_class: wrong-token-in-swap-quote | group_key: AgentRouter | sell | wrong-token-in-swap-quote
+seam: execution x periphery
+trace: caller -> AgentRouter.sell(_agentToken, _amountIn, _minAmountOut, _recipient) -> bootstrapPool.killed() true -> fraxswapPair.sync() -> fraxswapPair.getAmountOut(_amountIn, _agentToken) -> fraxswapPair.swap(0, _amountOut, _recipient, "")
+violated_principle: The router must send the currency token to the recipient when a user sells the agent token after migration.
+proof: AgentRouter.sell (AgentRouter.sol:120-127) passes tokenIn=_agentToken and fills `amount0Out=0, amount1Out=_amountOut`. In addLiquidityToFraxswap the pair always gets token0=currencyToken and token1=agentToken. `swap` sends token1 to the recipient, so the recipient receives agent tokens, not the currency token. `_amountOut` is also a stale view: the call runs `sync()` first, and `getAmountOut` reads the reserve set by that sync. Any trade between the sync and the swap makes the K check revert (FraxswapPair.sol:413). A seller on a migrated agent gets the wrong asset or a revert.
+description: After migration, `sell` quotes and pays in the agent token, so the seller receives the agent token instead of the currency token.
+fix: Pass `address(currencyToken)` to `getAmountOut`, and set the token0/token1 output position from `fraxswapPair.token0()`, as `buy` does.
+
+FINDING | contract: LiquidityManager | function: addLiquidityToFraxswap | bug_class: pre-existing-pair-drain | group_key: LiquidityManager | addLiquidityToFraxswap | pre-existing-pair-drain
+seam: execution x periphery
+trace: AgentFactory.createAgent -> deployLiquidityManager with salt = agents.length -> third-party front-runs createPair(currencyToken, token, fee) and mints thin liquidity -> moveLiquidity -> bootstrapPool.kill() -> addLiquidityToFraxswap sees fraxswapPair != address(0) -> tiny mint (liquidityAmount/1e6) -> three getMaxSell rounds at the attacker ratio -> fraxswapPair.swap(...) -> final mint
+violated_principle: The bootstrap liquidity belongs to the agent governance, and the move must not transfer value to a third party.
+proof: `createAgent` publishes the token address at creation (AIToken is deployed at AgentFactory.sol:94, before any liquidity moves). The pair is only created at migration time (LiquidityManager.sol:137-143). An attacker calls FraxswapFactory.createPair(currencyToken, token, 100) and mints 1 wei of each token. At migration, `getMaxSell` (LiquidityManager.sol:238-240) uses the attacker ratio, and the swaps trade the full agent currency reserve into the attacker-seeded pair. The attacker then burns the LP on a later block and keeps the currency token that the three rounds pushed in. The three rounds cannot restore the ratio for the full `_reserveCurrencyToken` amount, and the migration price moves without limit. The agent governance receives tokens priced at the attacker ratio.
+description: An attacker seeds the agent Fraxswap pair before migration, so the migration swaps the bootstrap currency into the attacker LP position.
+fix: Create the pair atomically in `moveLiquidity` with a private salt, or require the first mint to set the price and reject a pair that a third party pre-seeded.
+
+FINDING | contract: Agent | function: setTokenURI | bug_class: uri-alive-gate-blocks-listing-updates | group_key: Agent | setTokenURI | uri-alive-gate-blocks-listing-updates
+seam: execution x first-principles
+trace: createAgent -> Agent constructor sets URI and stage=0 -> governance owns Agent -> owner calls setTokenURI(newUri) -> onlyWhenAlive blocks (stage==0) -> moveLiquidity -> factory.setAgentStage(agent, 1) -> URI updatable
+violated_principle: The agent owner must set the listing URI for the agent NFT at any time.
+proof: The constructor sets the URI, and `stage` starts at 0 (Agent.sol:33). `moveLiquidity` sets stage to 1 (LiquidityManager.sol:127) only after the bootstrap target is reached. `setTokenURI` carries `onlyWhenAlive` (Agent.sol:95). The governance, which owns the Agent after `transferOwnership` (AgentFactory.sol:100), cannot correct the URI until an anonymous caller calls `moveLiquidity`. If the target is never reached, the owner cannot change the URI at all.
+description: The owner cannot change the agent URI after creation, because `setTokenURI` reverts until an external caller moves the liquidity.
+fix: Remove `onlyWhenAlive` from `setTokenURI`, and keep only `onlyOwner`.
+
+LEAD | contract: TokenGovernor | function: proposalThreshold | bug_class: threshold-uses-uncheckpointed-supply | group_key: TokenGovernor | proposalThreshold | threshold-uses-uncheckpointed-supply
+code_smells: `proposalThreshold` calls `token().getPastTotalSupply(Time.timestamp() - 1)`. The IERC5805 base in this repository does not declare `getPastTotalSupply`, and `AIToken` overrides `clock()` to return timestamps. If the base method interprets the argument as a block number, the call returns the total supply of block `timestamp - 1` or reverts when that block is not yet mined.
+description: The proposal threshold reads the total supply with a timestamp argument. We did not confirm that the base `getPastTotalSupply` accepts a timestamp.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-in-limit-check | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-in-limit-check
+code_smells: Line 83 tests `proposalThresholdPercentage > 1000` instead of `_proposalThresholdPercentage`. The stored value goes through unchecked.
+description: The setter checks the old value, not the new value, so governance can store any threshold. We did not find a path that makes this limit breachable beyond the 10% intent.
+
+LEAD | contract: TokenGovernor | function: constructor | bug_class: test-parameters-in-production | group_key: TokenGovernor | constructor | test-parameters-in-production
+code_smells: `votingDelayInSeconds = 2 minutes`, `votingPeriodInSeconds = 5 minutes`, `proposalThresholdPercentage = 1`. The commented-out production values are 1 day and 7 days.
+description: The deployed governor uses five-minute voting windows. The governance can raise them only through a proposal that must pass inside a five-minute window.
+
+LEAD | contract: BootstrapPool | function: maxSwapAmount | bug_class: unaccounted-phantom-in-cap | group_key: BootstrapPool | maxSwapAmount | unaccounted-phantom-in-cap
+code_smells: `maxSwapAmount(agentToken)` uses `getAmountIn(currencyToken.balanceOf(this) - currencyTokenFeeEarned, ...)`. It omits `phantomAmount` from the output reserve, while `getAmountOut` includes it.
+description: The cap on the sell amount differs from the reserve the sell path uses. We did not find a caller that uses the cap to bound a real swap.

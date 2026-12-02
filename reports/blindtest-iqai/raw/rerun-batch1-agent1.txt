@@ -1,0 +1,47 @@
+FINDING | contract: Agent | function: setStage | bug_class: unchecked-caller-stage | group_key: Agent | setStage | unchecked-caller-stage
+path: anyone -> AgentFactory.setAgentStage(anyAgent, 1) -> stage==0 ? msg.sender==agentManager[_agent] is false and msg.sender!=owner() -> no call, no revert -> also LiquidityManager.moveLiquidity() -> AgentFactory.setAgentStage(agent,1) has msg.sender == agentManager[agent] == LiquidityManager and _stage == 1 -> Agent.setStage(1)
+proof: Agent.setStage is `public onlyFactory` and the factory is the only caller. The factory gate at AgentFactory:567 is `msg.sender == owner() || (msg.sender == agentManager[_agent] && _stage == 1)`. LiquidityManager.moveLiquidity() line 127 calls `AgentFactory(owner).setAgentStage(agent, 1)` and is `external` with no access control (LiquidityManager.sol:103). agentManager[agent] equals the LiquidityManager from deployLiquidityManager (AgentFactory.sol:399). So any EOA calls moveLiquidity -> stage becomes 1 before the bootstrap end-criterion is intended by governance. Conversely the owner of AgentFactory (or the LiquidityManager) can set any agent to stage 1 and stage never decreases (`if (_stage > stage)` in Agent.sol:106): `AgentFactory.setAgentStage(evilAgent, 0)` is a no-op because 0 > 0 is false.
+description: Any caller triggers Agent.moveLiquidity, so the caller sets the agent stage to 1 without the factory owner and the agent governance.
+fix: Add `onlyOwner` to `LiquidityManager.moveLiquidity` and require that `setAgentStage` reverts when the caller is not `owner()` or the recorded LiquidityManager.
+
+FINDING | contract: AgentFactory | function: setAgentStage | bug_class: silent-noop-access-check | group_key: AgentFactory | setAgentStage | silent-noop-access-check
+path: caller -> setAgentStage(_agent, _stage) -> if condition false -> function returns with no state change and no revert -> caller cannot tell the call failed
+proof: `function setAgentStage(address _agent, uint256 _stage) external { if (msg.sender == owner() || (msg.sender == agentManager[_agent] && _stage == 1)) { Agent(payable(_agent)).setStage(_stage); } }`. For msg.sender = 0xattacker, _agent = a real agent, agentManager[_agent] = LiquidityManager, and _stage = 2, both conditions are false and the function exits successfully. Also `Agent(payable(_agent)).setStage(_stage)` calls a function that is `onlyFactory` and checks `msg.sender != address(factory)`; only the factory address passes, and msg.sender here is the AgentFactory, so that call succeeds.
+description: A caller that fails the stage check gets a successful transaction, so the caller believes the agent stage changed when it did not.
+fix: Revert with an access-control error in the else branch.
+
+LEAD | contract: TokenGovernor | function: moveLiquidity | bug_class: stage-gate-bypass-via-manager | group_key: LiquidityManager | moveLiquidity | stage-gate-bypass-via-manager
+code_smells: `LiquidityManager.moveLiquidity()` is `external` with no caller check. It calls `bootstrapPool.kill()`, moves all liquidity to Fraxswap, sends the remaining tokens to the agent, and then calls `AgentFactory(owner).setAgentStage(agent, 1)`. `Agent.setStage` requires `msg.sender == factory`, so the only path to stage 1 is through the factory. `TokenGovernor.proposalThreshold` returns `type(uint256).max` while `agent.stage() == 0` (TokenGovernor.sol:1415), so no proposal can pass until the stage changes.
+description: The end-criterion check inside moveLiquidity is the only gate, and any caller can trigger it; we did not verify whether that differs from an intended governance-only stage transition.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-in-check | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-in-check
+code_smells: `if (proposalThresholdPercentage > 1000) revert InvalidThreshold();` checks the old stored value, and then `proposalThresholdPercentage = _proposalThresholdPercentage;` writes the new value with no bound. The value is uint32 and used in `(totalSupply * proposalThresholdPercentage) / 10_000`, so a value above 10_000 makes the threshold larger than the total supply.
+description: The guard reads the old threshold, so a passed proposal writes any new percentage into storage; we did not confirm a passed proposal can reach 4294967295 without the 10 000 bound.
+
+LEAD | contract: BootstrapPool | function: buy | bug_class: recipient-parameter-forwards | group_key: BootstrapPool | buy | recipient-parameter-forwards
+code_smells: `buy(uint256,address)` is `public nonReentrant notKilled` with no recipient bound; it pulls `currencyToken` from `msg.sender` and sends `agentToken` to any `_recipient`. The same holds for `sell(uint256,address)`.
+description: Any caller can pay the currency token and send the agent token to any address; this is intended gifting, so we treat it as a note and not a defect.
+
+LEAD | contract: AIToken | function: mint | bug_class: owner-mints-tokens | group_key: AIToken | mint | owner-mints-tokens
+code_smells: `mint(address,uint256)` and `burn(address,uint256)` are `onlyOwner`, and Ownable transfers to the `TokenGovernor` in `createAgent`. The governor can mint or burn any holder's balance after a passed proposal, and `burn` has no allowance check.
+description: A passed governor proposal mints or burns tokens for any address, so we could not confirm the supply cap protects holders.
+
+LEAD | contract: AIToken | function: _minterCheck | bug_class: supply-cap-unbounded-mint | group_key: AIToken | mint | supply-cap-unbounded-mint
+code_smells: The constructor mints `INITAL_SUPPLY` and `mint` adds more with no maximum. `AgentFactory.createAgent` takes `mintToDAO` and `mintToAgent` as percentages of `token.totalSupply()` after this mint, so the split depends on the current supply; a later mint changes the split base for no one, but the supply is unbounded.
+description: The token has no maximum supply, and only the governor can call mint; we found no attacker path that reaches mint without a passed proposal.
+
+LEAD | contract: Agent | function: initializeToken | bug_class: missing-zero-address-check | group_key: Agent | initializeToken | missing-zero-address-check
+code_smells: `initializeToken` sets `token` if it is zero and accepts `AIToken(address(0))`. Only the factory calls it during `createAgent` after the new token is deployed (AgentFactory.sol:315).
+description: A zero-address token leaves the agent without its token, but the factory always passes a deployed AIToken, so we found no external caller that reaches it with zero.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: unset-bytecode-deploy | group_key: AgentFactory | createAgent | unset-bytecode-deploy
+code_smells: `deployAgent`, `deployGovernor` and `deployLiquidityManager` use `agentBytecode`, `governorBytecode` and `liquidityManagerBytecode`, and the constructor leaves all three empty. `create2` of empty bytecode returns an address with no code and the `iszero(extcodesize(...))` check reverts. This reverts every createAgent until the owner sets the bytecodes.
+description: The factory reverts every createAgent until the owner sets three bytecodes; only the owner controls this and the fix is a deployment step, not a code defect, so we report it as a note.
+
+LEAD | contract: AgentFactory | function: setAgentStage | bug_class: stage-monotonic-noop | group_key: Agent | setStage | stage-monotonic-noop
+code_smells: `Agent.setStage` runs `if (_stage > stage) stage = _stage;` and emits `StageSet(_stage)` for every input. An event fires for a stage that did not change.
+description: The owner or the LiquidityManager can emit stage events that do not match the stored stage; we found no fund loss from the event alone.
+
+LEAD | contract: TokenGovernor | function: proposalThreshold | bug_class: transient-zero-threshold | group_key: TokenGovernor | proposalThreshold | transient-zero-threshold
+code_smells: `proposalThreshold()` returns `(token().getPastTotalSupply(Time.timestamp() - 1) * proposalThresholdPercentage) / 10_000` with `proposalThresholdPercentage = 1`, so the value is 0 when the past total supply is below 10 000. `Governor.propose` allows a threshold of 0, so anyone can propose at very low remaining supply.
+description: A tiny past total supply rounds the threshold to zero, so any holder can propose; we did not build a state where the supply is that small after agent creation.

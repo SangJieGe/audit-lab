@@ -1,0 +1,37 @@
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-validated | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-validated
+path: any caller recognized as governor (address(this) via a passed proposal) -> setProposalThresholdPercentage(5000) -> check reads stale `proposalThresholdPercentage` (currently 1) not the argument `_proposalThresholdPercentage` -> writes 5000 -> proposalThreshold() now returns 50% of supply
+proof: check at line 1423 is `if (proposalThresholdPercentage > 1000) revert`; with initial value 1 it passes for any `_proposalThresholdPercentage`. Call with 5000 stores 5000 (50%). proposalThreshold() (line 1416) = totalSupply * 5000 / 10_000 = 50% of supply, above the 10% "Max" the check intends.
+description: The check reads the stored value and not the new argument, so the governor sets any proposal threshold above the 10% limit.
+fix: Change the check to test `_proposalThresholdPercentage` before it writes the value.
+
+FINDING | contract: BootstrapPool | function: getAmountOut | bug_class: missing-token-in-branch | group_key: BootstrapPool | getAmountOut | missing-token-in-branch
+path: AgentRouter.getAmountOut / buy / sell -> BootstrapPool.getAmountOut(_amountIn, tokenIn) where tokenIn is not the currency token and not the agent token -> both _reserveIn and _reserveOut stay 0 -> require at line 1005 fails -> every such call reverts
+proof: lines 1000-1005 only assign reserves for `address(currencyToken)` or `address(agentToken)`; any other `_tokenIn` leaves `_reserveIn == 0`, so `require(_amountIn > 0 && _reserveIn > 0 && _reserveOut > 0)` reverts. The `else` branch that reverts is absent (compare AgentRouter line 846 `revert NoCurrencyToken()`).
+description: A caller that passes a token other than the two pool tokens gets a revert with no reason, not a clear error.
+fix: Add an `else revert` for an unknown token so the function fails with a named error and cannot reach the zero-reserve require.
+
+FINDING | contract: TokenGovernor | function: setVotingPeriod | bug_class: state-transition-lockout | group_key: TokenGovernor | setVotingPeriod | state-transition-lockout
+path: TokenGovernor deployed by AgentFactory -> votingPeriodInSeconds initialised to 300 (5 minutes), votingDelayInSeconds to 120 (2 minutes) -> setVotingPeriod rejects any value under 3 days and setVotingDelay rejects any value under 12 hours -> before any proposal succeeds the governor runs with 5-minute voting period and 2-minute delay -> only address(this) can call the setters, so no path changes them
+proof: lines 1378-1380 set delay 120s, period 300s. Line 1433 `if (_votingPeriodInSeconds < 3 days) revert`; line 1443 `if (_votingDelayInSeconds < 12 hours) revert`. Both setters gate on `msg.sender != address(this)` (lines 1422, 1431). A proposal that passes within a 300s window must then call the setter, but the setters can never be reached from the initial 300s state to widen the window.
+description: The governor starts with a 5-minute voting period, and its own setters reject every short valid period, so no caller can extend it.
+fix: Store production values (delay >= 12 hours, period >= 3 days) at construction, or accept values equal to the current settings in the setters.
+
+LEAD | contract: TokenGovernor | function: proposalThreshold | bug_class: threshold-mismatch | group_key: TokenGovernor | proposalThreshold | threshold-mismatch
+code_smells: `proposalThresholdPercentage = 1` is documented as 0.01% (line 1380) but line 1416 divides by 10_000, so 1 means 0.01% of supply; the setter comment and revert say "Max 10%" for value 1000, consistent with 1e4 base, but the field documentation says 1% / 0.01% in two places.
+description: We did not verify which percentage the deployer intends, so the proposal threshold may be 100 times smaller or larger than the comment states.
+fix: Confirm the intended base and correct either the divisor or the documented comment.
+
+LEAD | contract: LiquidityManager | function: moveLiquidity | bug_class: gate-skipped-zero-target | group_key: LiquidityManager | moveLiquidity | gate-skipped-zero-target
+code_smells: line 1202 accepts the end criterion when `targetCCYLiquidity == 0 || factoryTargetCCYLiquidity == 0`, because `_reserveCurrencyToken >= 0` is always true; neither AgentFactory nor LiquidityManager requires targetCCYLiquidity to be more than zero.
+description: A zero target makes every pool migrate on the first call to moveLiquidity regardless of raised liquidity; we did not verify the deployer always sets a positive target.
+fix: Require both target values to be more than zero before the migrate check.
+
+LEAD | contract: AgentFactory | function: setAgentStage | bug_class: silent-noop-access | group_key: AgentFactory | setAgentStage | silent-noop-access
+code_smells: line 566-569 has no revert when the caller is not the owner and not the manager with stage 1; the call returns with no state change and no error, so a failed stage write is indistinguishable from success.
+description: A caller that fails the stage condition gets no error and no state change, so an off-chain watcher cannot tell the stage write failed.
+fix: Revert with a named error when the caller does not meet the condition.
+
+LEAD | contract: BootstrapPool | function: sweepFees | bug_class: callable-by-anyone | group_key: BootstrapPool | sweepFees | callable-by-anyone
+code_smells: `sweepFees()` (line 1045) and its internal `_sweepFees` (line 1050) have no caller check, and `_sweepFees` reads `LiquidityManager(owner).owner()` then sends fees there; a zero-balance sweep is allowed so any caller can force an external call to the fee recipient at any time.
+description: Any caller can trigger the fee sweep, and we did not verify that the fee recipient tolerates unsolicited repeated calls or that the manager owner is always set.
+fix: Restrict `sweepFees` to the manager owner or a known caller.

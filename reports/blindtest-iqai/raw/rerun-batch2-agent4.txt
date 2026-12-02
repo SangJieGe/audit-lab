@@ -1,0 +1,27 @@
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-checked | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-checked
+path: governor executes proposal -> TokenGovernor.setProposalThresholdPercentage(50_000) -> `if (proposalThresholdPercentage > 1000)` tests the old value -> check passes -> proposalThresholdPercentage = 50_000
+proof: The setter is gated on `msg.sender == address(this)`, so it runs only through a passed proposal. `setProposalThresholdPercentage` reverts only while the current value exceeds 1000 (1000 = 10% of 10_000). The default value is `1` (line 1380), so the guard passes. The assignment then stores any uint32 value the proposal supplies, e.g. 10_000 (100% of supply) or 4_294_967_295. proposalThreshold() then returns `getPastTotalSupply * 50_000 / 10_000` = 5x total supply, so no holder can meet the threshold and no new proposal can start. With 10_000, the threshold becomes the whole supply.
+description: The threshold setter checks the old percentage and not the new one, so the governor stores a value above the 10 percent maximum.
+fix: Test `_proposalThresholdPercentage > 1000` before the assignment, so the function reverts on a value above the maximum.
+
+FINDING | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-checked | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-checked-2
+path: admin calls any non-governor path that changes proposalThresholdPercentage above 1000 -> the check can never fire again
+proof: Same guard reads the old value. Once a passed proposal stores a value above 1000, every later call to setProposalThresholdPercentage reverts, because the old value violates the check. The governor cannot lower the threshold back, so the maximum check locks the governor out of its own setter.
+description: The maximum check reads the stored percentage, so a value above 1000 makes every later call to the setter revert.
+fix: Test the new argument `_proposalThresholdPercentage` in the check, so the setter can accept a valid value after a bad one.
+
+LEAD | contract: LiquidityManager | function: addLiquidityToFraxswap | bug_class: swap-amount-inconsistent | group_key: LiquidityManager | addLiquidityToFraxswap | swap-amount-inconsistent
+code_smells: The agent->currency branch adds `amountOut` to `currencyAmount` and the currency->agent branch subtracts `amountIn` from `currencyAmount`; both branches update `liquidityAmount` in the opposite direction. The final `mint` uses the updated amounts, but the pair applies its own rounding and fee. The three-round loop comment admits "the swap amount calculation is not precisely correct".
+description: The loop trades along one direction and then mints at the updated ratio; I did not find the reserve values that make the final mint revert.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: sentinel-bypass | group_key: AgentFactory | createAgent | sentinel-bypass
+code_smells: `agent.transferFrom(address(this), address(governance), 0)` relies on ERC721 transfer of tokenId 0 from the factory. `Agent` inherits `Proxy`, and `ERC721.transferFrom` is internal, so the call resolves to the inherited `Proxy.fallback` -> `_implementation()` -> `factory.defaultProxyImplementation()`. If the owner has set a default proxy implementation, the call runs that external code.
+description: Token id 0 moves from the factory to the governor through the proxy fallback path when a default implementation is set; I did not verify which implementation the factory deploys by default.
+
+LEAD | contract: Agent | function: setStage | bug_class: stale-config-read | group_key: Agent | setStage | stale-config-read
+code_smells: `setStage` accepts any stage above the current value from the factory, and `onlyWhenAlive` opens `setTokenURI` and `setProxyImplementation` once stage > 0. `moveLiquidity` sets stage 1, but `AgentFactory.setAgentStage` also lets the agent's LiquidityManager set stage to 1, and the owner sets any stage. Stage never decreases.
+description: A stage above 1 has no reader besides the zero check, so the stage value only opens the alive gates; I did not find an impact that a caller gains from a high stage.
+
+LEAD | contract: BootstrapPool | function: getAmountIn | bug_class: division-underflow | group_key: BootstrapPool | getAmountIn | division-underflow
+code_smells: `_denominator = (_reserveOut - _amountOut) * fee`. The function checks only `_reserveOut > 0` and `_amountOut > 0`, so an `_amountOut` at or above `_reserveOut` reverts under Solidity 0.8 checked arithmetic. `maxSwapAmount` calls `getAmountIn` with `currencyToken.balanceOf(this) - currencyTokenFeeEarned`, which excludes `phantomAmount`.
+description: `getAmountIn` reverts for any output at or above the reserve, and `maxSwapAmount` returns a sell size based on a smaller reserve; I did not find a caller that loses funds from the revert.

@@ -1,0 +1,17 @@
+FINDING | contract: AgentFactory | function: setAgentStage | bug_class: missing-return-check | group_key: AgentFactory | setAgentStage | missing-return-check
+path: any agent holder -> creates proposal that calls LiquidityManager.moveLiquidity() -> after target liquidity is reached, anyone calls moveLiquidity() -> onlyOwner() check fails (caller != LiquidityManager) -> BootstrapPool.kill() reverts all state -> the proposal always reverts, agent can never move liquidity or reach stage 1
+proof: BootstrapPool lines 904-907 `modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); }` and line 971 `function kill() external nonReentrant onlyOwner`; owner = LiquidityManager (line 922 `owner = msg.sender`). LiquidityManager.moveLiquidity() line 1205 `bootstrapPool.kill();` is called by msg.sender (test line 100 shows `manager.moveLiquidity()` from the whale, not from the manager). factory.setAgentStage(agent,1) at line 1219 never executes because kill() reverts the whole call.
+description: A caller who is not the LiquidityManager triggers a revert in kill(), so moveLiquidity() fails for every caller.
+fix: Change moveLiquidity() so the LiquidityManager calls bootstrapPool.kill(), for example by making kill() restricted to the LiquidityManager owner check that passes when msg.sender == owner.
+
+LEAD | contract: AgentFactory | function: setAgentStage | bug_class: perpetual-liveness-break | group_key: AgentFactory | setAgentStage | perpetual-liveness-break
+code_smells: even after the kill() caller is fixed, setAgentStage's branch calls Agent.setStage as msg.sender==owner||manager; Agent.setStage has modifier onlyFactory requiring msg.sender==factory - here msg.sender IS the factory so this passes. Unverified: whether the agent stage is otherwise reachable; test ProxyTest.sol calls setAgentStage(agent,1) directly from an EOA without any moveLiquidity, which surfaces a separate issue (an EOA cannot reach stage 1 through the intended path).
+description: Tests set the stage directly, so the real reachability of stage 1 through moveLiquidity is unproven.
+
+LEAD | contract: BootstrapPool | function: getAmountOut | bug_class: fee-reserve-asymmetry | group_key: BootstrapPool | getAmountOut | fee-reserve-asymmetry
+code_smells: buy() line 942 adds `_amountIn - (_amountIn*fee)/10_000` to currencyTokenFeeEarned, so the full input leaves the curve reserve; sell() line 962 adds the agent fee but getReserves line 989 subtracts currencyTokenFeeEarned from the currency reserve. Unverified: whether the sell-side price (line 989) diverges from the buy-side reserve by the accumulated currency fee in a way an attacker can cycle.
+description: The buy path and the sell path subtract the fee from different reserves; we did not find an input where this breaks the price.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-checked | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-checked
+code_smells: line 1423 checks `proposalThresholdPercentage > 1000` (old value) instead of the argument `_proposalThresholdPercentage`, so the guard validates the current value and not the new one. Unverified exploit impact: only governor-executed proposals reach the function, so this is a self-inflicted governance misconfiguration that allows a threshold above the documented 10% cap.
+description: The setter checks the current threshold, not the new value, so governance sets a threshold above the cap.

@@ -1,0 +1,55 @@
+LEAD | contract: AgentFactory | function: setAgentStage | bug_class: silent-noop-access | group_key: AgentFactory | setAgentStage | silent-noop-access
+code_smells: `setAgentStage` (line 566) has no `onlyOwner` modifier and no `else revert`. A caller who matches neither branch reaches the end of the function with no revert, so the call returns success and changes nothing. The branch `msg.sender == agentManager[_agent] && _stage == 1` is the only path that lets anyone other than the owner advance an agent, and `agentManager` is a LiquidityManager with no user-callable path that calls back into the factory.
+description: A caller who matches neither branch gets a silent success with no state change; we did not find an input where a third party reaches the agentManager branch.
+
+LEAD | contract: BootstrapPool | function: buy/sell | bug_class: fee-accounting-inflation | group_key: BootstrapPool | buy | fee-accounting-inflation
+code_smells: `buy` adds `_amountIn - (_amountIn * fee) / 10_000` to `currencyTokenFeeEarned` (line 942) while it transfers only `_amountIn` in and transfers `_amountOut` agent tokens out (line 944). The reserve formula `getReserves` subtracts `currencyTokenFeeEarned` from the currency balance (line 989). Each buy inflates the fee counter by the fee portion while the pool receives the full input, so the currency reserve on the next read falls by the fee even though no currency left the pool.
+description: The buy increments the currency fee counter, so the next getReserves reads a currency reserve lower than the real balance; we did not prove a profitable drain.
+
+LEAD | contract: BootstrapPool | function: sell | bug_class: fee-accounting-inflation | group_key: BootstrapPool | sell | fee-accounting-inflation
+code_smells: `sell` adds `_amountIn - (_amountIn * fee) / 10_000` to `agentTokenFeeEarned` (line 962) and transfers only `_amountOut` currency out. The agent reserve in `getReserves` subtracts `agentTokenFeeEarned` (line 990) although the pool received the full `_amountIn` agent tokens, so the agent reserve drops by the fee on each sell.
+description: The sell increments the agent fee counter, so the next getReserves reads an agent reserve lower than the real balance; we did not prove a profitable drain.
+
+LEAD | contract: BootstrapPool | function: getReserves | bug_class: reserve-drift-sandwich | group_key: BootstrapPool | getReserves | reserve-drift-sandwich
+code_smells: Fee counters `currencyTokenFeeEarned`/`agentTokenFeeEarned` rise on every swap and only reset in `_sweepFees`. Because the reserves subtract these counters, the price `getPrice` returns moves with cumulative volume and not only with trader flow. An attacker can trade to push the counters and move the reported price.
+description: Cumulative fee counters change the reported reserves, so a trader can move the price without moving tokens; we did not build a profitable sequence.
+
+LEAD | contract: LiquidityManager | function: initializeBootstrapPool | bug_class: unguarded-initializer | group_key: LiquidityManager | initializeBootstrapPool | unguarded-initializer
+code_smells: `initializeBootstrapPool` (line 1187) has no caller check. Any address can call it first on a freshly deployed LiquidityManager and create the BootstrapPool before the factory does. The factory then transfers tokens to `initialLiquidity` and calls `manager.initializeBootstrapPool()` (line 339), which reverts because `initialized` is already true.
+description: Any caller can call initializeBootstrapPool first, so the factory createAgent call reverts; we did not confirm that the factory call order always leaves the window open.
+
+LEAD | contract: AgentRouter | function: buy/sell | bug_class: front-run-sync | group_key: AgentRouter | buy | front-run-sync
+code_smells: The Fraxswap branch calls `fraxswapPair.sync()` (lines 754, 795) then `getAmountOut`, which reads the reserves that `sync` just set from the current balances. A third party can transfer tokens into the pair before the victim transaction to change the reserves that `sync` records, and `_amountOut` follows that changed reserve.
+description: An attacker can move the pair balances before the victim transaction, so sync records reserves the attacker chose; we did not prove the profit after fees.
+
+LEAD | contract: AgentRouter | function: buy | bug_class: min-out-check-after-swap | group_key: AgentRouter | buy | min-out-check-after-swap
+code_smells: `buy` (line 763) and `sell` (line 804) run the swap first and compare `_amountOut` to `_minAmountOut` after. The check reverts the whole transaction, so no funds are lost, but the slippage guard does not use the router's own `getAmountOut` quote and always executes the swap. This is a gas cost item, not a fund loss.
+description: The router swaps before it checks the minimum output, so a slippage revert wastes gas; the transaction reverts and no tokens leave.
+
+LEAD | contract: LiquidityManager | function: getMaxSell | bug_class: sqrt-overflow | group_key: LiquidityManager | getMaxSell | sqrt-overflow
+code_smells: `getMaxSell` (line 1330) computes `Math.sqrt(reserveOut * reserveIn) * Math.sqrt((reserveOut + tokenOut) * (reserveIn + tokenIn))`. The product of two square roots is about `reserveOut*reserveIn` plus terms, which is fine, but `reserveOut * reserveIn` is a uint256 product of two uint112 values and does not overflow. The product of the two sqrt results can overflow if each is above 2^128.
+description: The two sqrt results multiply and can overflow uint256 for large reserves; we did not reach a reserve size that triggers it in practice.
+
+LEAD | contract: Agent | function: _implementation | bug_class: proxy-selector-collision | group_key: Agent | _implementation | proxy-selector-collision
+code_smells: `Agent` inherits `Proxy` and `ERC721URIStorage`. The Proxy fallback routes any selector not implemented locally to `_implementation()`. `proxyImplementation` starts as zero, so fallback calls go to `factory.defaultProxyImplementation()`, which any factory owner can set to any address. Agent state (token, factory, stage) is in the implementation contract, not the proxy storage layout the target expects.
+description: Unmatched selectors delegate to a settable implementation address, so the factory owner can route agent calls to any code; we did not find a concrete drain path.
+
+LEAD | contract: AgentFactory | function: createAgent | bug_class: fee-on-transfer-accounting | group_key: AgentFactory | createAgent | fee-on-transfer-accounting
+code_smells: `createAgent` moves `creationFee` with `transferFrom` (line 309) and moves `_amountToBuy` with `safeTransferFrom` (line 343), then `approve`s `_amountToBuy` to the pool. A currency token that takes a fee on transfer makes the pool receive less than `_amountToBuy` while the pool's `buy` assumes the full amount, so the buy reverts or mis-accounts.
+description: A fee-on-transfer currency token makes the pool receive less than _amountToBuy; we did not confirm the deployed currency token charges such a fee.
+
+LEAD | contract: AIToken | function: mint | bug_class: owner-mint-no-supply-cap | group_key: AIToken | mint | owner-mint-no-supply-cap
+code_smells: `mint` (line 59) is `onlyOwner` and has no supply cap. Ownership moves to the TokenGovernor in `createAgent` (line 320). A governor proposal can mint any amount, which dilutes holders and breaks the vote supply assumption. This is a governance design choice, not an unguarded path.
+description: The governor can mint tokens without a cap, so a proposal dilutes holders; this needs governor approval and is a design tradeoff.
+
+LEAD | contract: BootstrapPool | function: kill | bug_class: permissionless-liquidity-move | group_key: BootstrapPool | kill | permissionless-liquidity-move
+code_smells: `moveLiquidity` (line 1195) has no access control and calls `bootstrapPool.kill()`, which sweeps fees and sends all pool balances to the LiquidityManager. Any caller can trigger the move once the reserve target is met. The move is intended; the concern is that anyone can time it and the Fraxswap add runs in the same call.
+description: Any caller can trigger moveLiquidity and kill the pool; we did not find a value loss from the timing.
+
+LEAD | contract: TokenGovernor | function: setProposalThresholdPercentage | bug_class: wrong-variable-check | group_key: TokenGovernor | setProposalThresholdPercentage | wrong-variable-check
+code_smells: `setProposalThresholdPercentage` (line 1423) checks `proposalThresholdPercentage > 1000` (the stored value) and not `_proposalThresholdPercentage` (the new value). A governor proposal that passes an out-of-range `_proposalThresholdPercentage` bypasses the max 10% check, because the old stored value is in range.
+description: The setter checks the stored value and not the new value, so a proposal sets any threshold; the governor must approve it and we did not run a proposal.
+
+LEAD | contract: AgentFactory | function: deployGovernor | bug_class: create2-salt-collision | group_key: AgentFactory | deployGovernor | create2-salt-collision
+code_smells: `deployGovernor`, `deployAgent`, and `deployLiquidityManager` all use `uint256 salt = agents.length`. The agent salt and the manager salt have the same value and different bytecode, so the addresses differ, and the salt advances only after `agents.push`. A failed `create2` because the address already holds code reverts the whole createAgent call.
+description: All three CREATE2 deploys reuse the agent count as salt, so a redeploy at the same index collides; we did not find a reachable index collision.
