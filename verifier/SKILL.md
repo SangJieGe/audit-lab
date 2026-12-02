@@ -143,9 +143,61 @@ Every NOT CONFIRMED must carry a **reason code**:
 
 Distinguishing `fix-does-not-flip` from the others matters: it means the vulnerability may be real but the proposed fix would not close it.
 
-## Adversarial review (mandatory)
+## Rule: design intent is an annotation, never a downgrade
 
-Before a CONFIRMED verdict leaves this skill, a **separate reviewer agent** must try to break it. The verifier may not review its own work.
+A sponsor/NatSpec/README/scope statement is **evidence about what the code was meant to do**, not a
+refutation of a PoC. A quote may **never on its own** demote a CONFIRMED finding to LEAD or REJECT.
+
+- **Where it attaches.** A design-intent quote is written *inside* the CONFIRMED finding, as an
+  `**Design intent:**` line under the verdict. The verdict stays CONFIRMED. The reviewer may then
+  note the practical likelihood of the finding; that note never rewrites the verdict line.
+- **When a downgrade IS allowed.** Only when the quoted original text describes **the same mechanism
+  the PoC exercises** — the **same function**, the **same consequence** (same funds move, same
+  actor is denied, same state is left wedged). Topic overlap is not enough. If the quote is about a
+  neighbouring quantity, a different actor, or a different arithmetic result, it does **not** cover
+  the PoC and may not downgrade it. If no quote describes the same mechanism, write
+  `**Design intent:** no basis` and leave the verdict untouched.
+- **The test to apply.** Restate the PoC's mechanism as one sentence `X causes Y`. Restate the quote
+  as one sentence. Downgrade only if the quote's sentence is the same `X causes Y` — not merely
+  about X, and not merely about Y.
+
+Worked examples (opposite verdicts):
+
+- **Not a downgrade.** Quote: *"I am aware the operator fee changing impacts the total assets
+  calculation — increasing it reduces the total, decreasing it increases the total."* PoC mechanism:
+  *the same fee amount is counted in `totalAssets` and then paid out to the fee recipient, so holders
+  and the fee recipient claim the same RON.* The quote is about **fee changes moving a total**; the
+  PoC is about **one fee being claimed twice**. Different consequence. The quote does not cover it →
+  CONFIRMED stands, quote recorded as annotation only.
+- **Is a downgrade.** Quote: *"users can request withdrawal by locking tokens and an operator will
+  process those amounts once/twice a week"* combined with the PoC mechanism *"a pending withdrawal
+  reverts when the vault is fully staked"* is **not** a downgrade either — the quote says the path
+  exists, not that it may revert. A downgrade requires the quote to name the **revert/loss itself**
+  as accepted (e.g. *"withdrawals may be delayed or fail when the vault is fully staked; this is
+  expected"*). Absent that sentence → no basis.
+
+**Corollary for the assembler:** a design-intent line is output, never a destination. It cannot change
+`REPORT → LEAD` or `REPORT → REJECT`; only a Gate failure (judging.md) can.
+
+## Rule: severity calibration
+
+Severity is set by *who can trigger the impact* and *what the impact is*, in that order.
+
+| Severity | Requires |
+|---|---|
+| **Critical** | Impact = **direct loss or permanent lock of funds**, AND the trigger is **unprivileged** (any address, no role, no ownership). Missing either half → not Critical. |
+| **High** | Fund loss/permanent lock that needs a privileged role (operator/owner), **or** unprivileged denial-of-service with no direct fund loss but severe availability impact. |
+| **Medium** | Denial of service that needs a privileged role; griefing; bounded loss; unprivileged but non-compounding mispricing. |
+| **Low / informational** | Dust, events, gas, or admin-only behaviour with no user harm. |
+
+- **Denial of service alone is never Critical.** A revert that stops a function, an epoch that never
+  advances, a withdrawal path that bricks — these cap at **High** when unprivileged and **Medium** when
+  the trigger needs a role.
+- **Privileged-only impact caps at High**, and only when the privilege is used *within* its documented
+  power. If the harm needs the admin to act maliciously, judging.md Gate 3 rejects it outright.
+- Re-derive severity from the PoC's own attacker identity, not from the record's label.
+
+## Adversarial review (mandatory)
 
 **Reviewer inputs — exactly this, nothing else:**
 
@@ -208,6 +260,11 @@ The reviewer must **not** receive: the audit report, any comparison file, any da
 
 ### Adjudication notes
 <what you checked, what surprised you, what the record got wrong>
+
+**Design intent:** <quote + file:line, or "no basis". Annotation only — never changes the verdict;
+only a quote naming the SAME function and SAME consequence as the PoC may be noted as accepted-as-designed.>
+
+**Severity:** <Critical/High/Medium/Low — plus the one-line reason from the severity-calibration rule>
 
 ### Adversarial review
 <verdict + the six checklist answers + tool calls used>

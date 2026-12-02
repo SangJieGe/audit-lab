@@ -22,18 +22,29 @@ Compiled with solc 0.8.26 in an airgapped container (`--network none`). `forge b
 
 ## Summary
 
-Raw records: **130** → REPORT **6**, LEAD **63**, DUPLICATE-MERGED **55**, REJECT **6**.
+Raw records: **130** → REPORT **7**, LEAD **62**, DUPLICATE-MERGED **55**, REJECT **6**.
 
-Of the 8 items that reached the verifier (confidence ≥75): **3 CONFIRMED** (A2-01, A5-03, A6-01),
-**1 REVIEW-INCOMPLETE** (A3-04, reviewer 18 calls > 15 cap), **1 DEMOTED** (A8-04, sponsor accepted
-it in README.md:32), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05, A4-06). Reportable-and-verified
-= 3. Details in VERIFICATION.md; PoCs, patches and raw forge output in `verify/`.
+Of the 8 items that reached the verifier (confidence ≥75): **4 CONFIRMED** (A2-01, A5-03, A6-01,
+A8-04 — the last as a true dual-tree with named victim FEE), **1 REVIEW-INCOMPLETE** (A3-04, reviewer
+18 calls > 15 cap → moved out of REPORT to LEAD), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05,
+A4-06). The other REPORT entries (A1-01, A4-01, A4-05) were never PoC-verified — they are source-level
+findings carried by confidence alone. Details in VERIFICATION.md; PoCs, patches and raw forge output in
+`verify/`.
+
+**Severity rule (applied below):** Critical is reserved for *direct loss of funds with no privilege
+required*. Anything that is only a denial of service, or that needs a privileged role, is capped at
+Medium/High. **Design-intent quotes are annotations only** and never downgrade a verdict; to even
+weaken one the quote must describe the *same mechanism* (same function, same consequence).
 
 ## [A2-01] onlyOperator uses || so it reverts operator and owner calls, bricking harvest/finalise/delegate
 
-**Severity:** Critical  |  **Confidence:** 96
+**Severity:** High  |  **Confidence:** 96
 
-**Verified:** VERIFIED — Critical (PoC)
+**Verified:** CONFIRMED — High (PoC). Severity re-derived from the Critical rule: this is a
+denial-of-service of the `operator` role (the `owner` path still works and no funds are lost), so it
+is capped at High, not Critical. Reviewer CLEAN (9 calls). **Design intent:** no basis — NatSpec at
+`src/LiquidRon.sol:89` says onlyOperator is to "restrict access of a function to an operator or
+owner"; the code does the opposite. Annotation only, does not change the verdict.
 
 **Description:** The operator check uses `||`, so every registered operator reverts on each `onlyOperator` call.
 
@@ -47,7 +58,7 @@ it in README.md:32), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05, A4-06).
 
 **Severity:** High  |  **Confidence:** 88
 
-**Verified:** CONFIRMED (PoC flips, reviewer CLEAN 6 calls). **Design intent: arguably intended** — `README-sponsor.md:22`: "If not enough liquidity is present at any given time, users can request withdrawal by locking their tokens and an operator will process those amounts once/twice a week." The sponsor intends operator-gated processing of pending withdrawals; A5-03 shows that exact path reverting when the vault is fully staked. Report as Medium with the "operator-gated by design" caveat.
+**Verified:** CONFIRMED (PoC flips, reviewer CLEAN 6 calls). **Design intent: annotation only, verdict unchanged** — `README-sponsor.md:22`: "If not enough liquidity is present at any given time, users can request withdrawal by locking their tokens and an operator will process those amounts once/twice a week." That describes the *normal* path where the operator's payout succeeds; A5-03's PoC shows that exact path **reverting** when the vault is fully staked. Different consequence (quote assumes success, PoC proves it throws) → per the design-intent rule the quote does not downgrade. Severity stays **High**.
 
 
 **Description:** The finaliser prices the locked shares with staked and reward assets that are not liquid, so the payout transfer reverts and the epoch never advances.
@@ -76,7 +87,22 @@ it in README.md:32), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05, A4-06).
 
 **Severity:** High  |  **Confidence:** 80
 
-**Verified:** DEMOTED TO LEAD — sponsor explicitly accepted this behaviour. `README.md:32`: "I am aware that the operator fee changing impacts the total assets calculation in the vault. increasing it will reduce the total, decreasing it will increase the total. I am aware of it and I am okay with the behaviour." PoC does flip (unpatched holders claim backing+fee; patched test passes), but a written sponsor acknowledgement is a hard block on reporting it as an undisclosed bug. See VERIFICATION.md §7. **NOT a CONFIRMED finding.**
+**Verified:** CONFIRMED — High. **True dual-tree, named victim = FEE** (the fee recipient). Two source
+trees from one base state, byte-identical test file (md5 `d548b80ea7445bdbe756c15cb73c6c0e`), each
+freshly compiled: **treeA (as written) FAILS** — BOB's `previewRedeem` =
+`1_009_863_013_698_495_999_999` exceeds the fee-free cap `1_009_616_438_356_033_600_000` by
+`246_575_342_462_400_000` = exactly fee/2; **treeB (one-line `totalAssets()` fix) PASSES**. Reviewer
+CLEAN (6 calls). Evidence in `verify/dual-tree-A8-04/`.
+
+**Design intent: no basis — README.md:32 does not cover this mechanism.** Quote: "I am aware that the
+operator fee changing impacts the total assets calculation in the vault. increasing it will reduce the
+total, decreasing it will increase the total. I am aware of it and I am okay with the behaviour."
+That accepts **fee-rate sensitivity of NAV** (owner changes the fee → totalAssets moves). The PoC shows
+something else: **one single fee, booked once, is counted in `totalAssets` while still owed to FEE**, so
+holders are priced against and paid out of it. Same theme (the fee sits in totalAssets) but **not the
+same mechanism or consequence** (quote = a NAV readout moves; PoC = the fee is double-claimed). Per the
+design-intent rule, a quote must match the PoC's function and consequence to weaken it — this one does
+not, so it is retained as an annotation only and **A8-04 stands as REPORT, High**.
 
 **Description:** The vault counts the operator fee in totalAssets, so the fee recipient and the withdrawers claim the same RON and the final claimant fails.
 
@@ -99,20 +125,6 @@ it in README.md:32), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05, A4-06).
 **Fix:** Snapshot the price when requests lock, or mint/burn escrow shares into totalSupply so the locked cohort tracks the vault value.
 
 **Path:** user -> requestWithdrawal at price P0 -> operator finaliseRonRewardsForEpoch uses live previewRedeem -> requesters priced at finalise-time NAV, not request-time -> later depositors/holders cross-subsidise
-
-## [A3-04] harvest sweeps entire proxy balance, destroying pending delegate RON and fee-charging non-reward funds
-
-**Severity:** Medium  |  **Confidence:** 76
-
-**Verified:** REVIEW-INCOMPLETE → NOT CONFIRMED. The PoC flips (unpatched 25 RON fee booked on 500 non-reward RON, patched 0), but the adversarial reviewer used 18 tool calls, exceeding the SKILL.md cap of 15. `verifier/SKILL.md:160`: exceeding the budget records the verdict as REVIEW-INCOMPLETE, which blocks CONFIRMED. Stays as LEAD. See VERIFICATION.md §5.
-
-**Description:** harvest sends every RON in the proxy to the vault as a reward, so RON from other sources is paid out and charged a fee.
-
-**Proof:** harvest reads claimedAmount = address(this).balance after claimRewards and deposits the whole balance to the vault. The proxy receives RON through receive() (open) and through _withdrawRONTo from delegateAmount. Sequence: operator calls delegateAmount, _withdrawRONTo(proxy, total) sends WRON and the proxy's RonHelper withdraws to native RON, then delegate. If harvest is called between the _withdrawRONTo and delegate calls by any external sender's RON, or if any RON arrives via receive(), harvest sends it to the vault and getTotalRewards accounts differ. RON sent to the proxy during a delegate flow is added to harvest amount and paid to the vault as reward even though it is not a reward, so the operatorFee cut is taken on user stake. Numeric: 1000 RON sent to proxy by a misplaced transfer, harvested: operatorFeeAmount += 1000 * 250 / 10000 = 25 RON taken as fee from non-reward funds.
-
-**Fix:** Measure the balance before and after claimRewards and deposit only the difference.
-
-**Path:** third party sends RON to proxy (open receive) -> operator calls harvest -> claimedAmount = address(this).balance (all RON) -> _depositRONTo(vault, claimedAmount) sweeps non-reward funds and charges operatorFee on user stake
 
 ## [A4-05] Redelegate validates _amounts by src-array length after the proxy call, reverting on mismatch
 

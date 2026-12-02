@@ -12,10 +12,10 @@ Source under test (restored, verified md5):
 
 | id | severity | confidence | verdict | reviewer | design-intent |
 |----|----------|-----------|---------|----------|---------------|
-| A2-01 | Critical | 96 | CONFIRMED | CLEAN (9 calls) | no basis |
-| A5-03 | High | 88 | CONFIRMED | CLEAN (6 calls) | **arguably intended** — see §7 |
+| A2-01 | **High** (was Critical) | 96 | CONFIRMED | CLEAN (9 calls) | no basis |
+| A5-03 | High | 88 | CONFIRMED | CLEAN (6 calls) | annotation only — see §7 |
 | A6-01 | High | 86 | CONFIRMED | CLEAN (7 calls) | no basis (contrary to README intent) |
-| A8-04 | High | 80 | CONFIRMED | CLEAN (8 calls) | **explicitly known & accepted** — see §7 |
+| A8-04 | High | 80 | **CONFIRMED (dual-tree, named victim FEE)** | CLEAN (6 calls) | **no basis** — README:32 does not cover the mechanism, see §7 |
 | A3-04 | Medium | 76 | **REVIEW-INCOMPLETE → CONFIRMED blocked** | **18 calls > 15** | no basis |
 | A10-05 | High | 84 | NOT VERIFIED | n/a | — |
 | A10-06 | High | 82 | REFUTED | n/a | — |
@@ -96,16 +96,23 @@ test file runs against both. That is a weaker form than phase-2's real dual-tree
 failing branch is the guard, because the compile is fresh each time and the md5 of the test file is
 unchanged.
 
-- **A8-04**: single-tree patch-flip. **Victim assertion used**: `previewRedeem(totalSupply)` vs
-  `WRON+staked+rewards-fee` — a holder-level assertion, not a named user. No dual-tree.
+- **A8-04**: **true dual-tree, named victim = FEE.** Two separate source trees cloned from one base
+  state: `treeA` = as written, `treeB` = one-line `totalAssets()` fix. The test file is
+  **byte-identical** in both (md5 `d548b80ea7445bdbe756c15cb73c6c0e`), each tree freshly compiled,
+  same `forge test`. **treeA → FAIL** (`bobPayout 1_009_863_013_698_495_999_999 > cap
+  1_009_616_438_356_033_600_000`, excess `246_575_342_462_400_000` = exactly fee/2); **treeB → PASS**.
+  The assertion is a pinned constant derived from the fixed tree, so the two runs share one bar.
+  Victim is **FEE** (the fee recipient short-changed); BOB is the holder whose payout is inflated —
+  the opposite direction from rev.2's "BOB harmed", which was wrong and is corrected here. Reviewer
+  CLEAN, **6 calls** (≤15). Evidence: `verify/dual-tree-A8-04/`.
 - **A5-03**: single-tree patch-flip. **Victim = ALICE**, asserted `ALICE.balance - before >= 1000e`
-  after redeem. Named victim, but the assertion is a real balance check, not a counterfactual.
+  after redeem. Named victim, real balance check.
 - **A6-01**: single-tree patch-flip. **Victim = ALICE**, asserted `received >= 1000e`. Named victim,
   real balance check.
 
-**Self-correction (§4):** The rev.1 line "no real dual-tree comparison" was honest, but the rev.1
-line "each assertion names the harmed actor" was only true for A5-03/A6-01. A8-04's assertion is the
-holder-population aggregate, not a named victim. That is stated here, not glossed.
+**Self-correction (§4):** rev.1 said "no real dual-tree comparison" — that was honest but A8-04's
+assertion was a holder-population aggregate with no named victim, and rev.2's "BOB harmed" had the
+harm direction backwards. Both fixed: A8-04 now has a genuine dual-tree with a named victim (FEE).
 
 ## 5. Reviewer budget breach → A3-04 downgraded
 
@@ -157,24 +164,43 @@ state the design says shouldn't persist — reportable, but the vendor may call 
 
 ## 7. Per-item design-intent check (NatSpec / README / scope)
 
-- **A2-01 — no basis.** `onlyOperator` doc says "restrict access of a function to an operator or
-  owner" (`src/LiquidRon.sol:89`). The code's `||` rejects a registered operator, contradicting the
-  doc. No README/NatSpec says operators are meant to be locked out. → bug.
-- **A5-03 — arguably intended.** `README-sponsor.md:22`: "If not enough liquidity is present at any
-  given time, users can request withdrawal by locking their tokens and an operator will process
-  those amounts once/twice a week." → The sponsor **intends** pending withdrawals to be processed by
-  an operator, which is exactly the path A5-03 shows reverts when the vault is fully staked. This is
-  design-intent friction, not an unannounced bug. **Report as Medium, note "operator-gated by design".**
+- **A2-01 — no basis; severity re-derived to High per the Critical rule.** `onlyOperator` doc says
+  "restrict access of a function to an operator or owner" (`src/LiquidRon.sol:89`). The code's `||`
+  rejects a registered operator, contradicting the doc. No README/NatSpec says operators are meant to
+  be locked out. → bug.
+  **Severity: High, not Critical.** Critical requires *direct loss of funds with no privilege needed*.
+  A2-01's impact is that the `operator` role's calls revert (DoS of the operator role) — the `owner`
+  path still works, and no funds are lost. Denial-of-service of a privileged role caps at High/Medium.
+  → **High.** (Was Critical in rev.1/rev.2 — corrected.)
+- **A5-03 — annotation only, verdict unchanged.** `README-sponsor.md:22`: "If not enough liquidity is
+  present at any given time, users can request withdrawal by locking their tokens and an operator will
+  process those amounts once/twice a week."
+  Under SKILL rule 1 a quote can **never** downgrade a verdict, and to even weaken one it must
+  describe the *same mechanism* (same function, same consequence). This sentence describes the normal
+  path: a user locks tokens, an operator later processes the request. A5-03's PoC shows that same
+  `finalise`/payout path **reverts with `ErrWithdrawFailed` when the vault is fully staked**, so the
+  operator *cannot* process it — the quote assumes the step succeeds, the PoC proves it can throw. It
+  is theme-adjacent (both about the operator-processed withdrawal) but not the same consequence.
+  → **CONFIRMED stands, severity High.** The quote is recorded as an annotation ("operator-gated flow
+  is intended"); it does not downgrade. (Replaces rev.2's "arguably intended → report as Medium".)
 - **A6-01 — no basis (contrary to stated intent).** `README.md:125`: "Concern is making sure funds
   aren't stuck, that a user cannot withdraw more than intended..." A user whose exit reverts has
   funds stuck → contradicts the stated concern. → bug.
-- **A8-04 — explicitly known & accepted.** `README.md:32`: "I am aware that the operator fee changing
-  impacts the total assets calculation in the vault. increasing it will reduce the total, decreasing
-  it will increase the total. I am aware of it and I am ok with the behaviour." → The sponsor
-  **knew** `operatorFeeAmount` is inside `totalAssets` and **accepted it**. A8-04 is a **known
-  design trade-off, not a new finding.** Downgrade to **LEAD / informational** — the sponsor's
-  written acceptance is a hard block on treating it as an undisclosed bug. **This is the most
-  important correction in rev.2: rev.1 confirmed A8-04 as a High bug without noticing README:32.**
+- **A8-04 — no basis (README:32 does NOT cover the PoC mechanism).** `README.md:32`: "I am aware that
+  the operator fee changing impacts the total assets calculation in the vault. increasing it will
+  reduce the total, decreasing it will increase the total. I am aware of it and I am ok with the
+  behaviour."
+  **What that sentence accepts:** that a *change in the fee parameter* moves `totalAssets` up or
+  down — a known NAV sensitivity to a fee-rate edit by the owner.
+  **What A8-04's PoC does:** a single `harvest()` books one fee to FEE, and while that same fee is
+  still owed, shareholders are priced against it and paid a slice of it. Different mechanism: not
+  "the fee rate changed and NAV moved", but "one fee is counted once in `totalAssets` **and** is still
+  a liability to FEE". The README sentence describes fee-rate sensitivity; it says nothing about a
+  booked-but-unpaid fee being simultaneously claimable by holders. A holder being overpaid out of
+  FEE's fee is not a NAV readout the sponsor signed off — it is a **double-count of one fee**.
+  → **No basis. A8-04 is restored to REPORT (High)** per SKILL rule "design intent cannot downgrade;
+  the quote must describe the same mechanism (same function, same consequence)". The quote is retained
+  verbatim here as an annotation, not as a refutation.
 - **A3-04 — no basis.** `LiquidProxy.harvest` doc says "Harvest rewards ... and deposit them to the
   vault" (`src/LiquidProxy.sol:34`). Sweeping **non-reward** RON (stranger sends to `receive()`) is
   outside "rewards" and charges a fee on it. → bug (but see §5: review incomplete, stays LEAD).

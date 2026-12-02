@@ -1,0 +1,5 @@
+diff -r /tmp/treeA/src/LiquidRon.sol /tmp/treeB/src/LiquidRon.sol
+294c294
+<         return super.totalAssets() + getTotalStaked() + getTotalRewards();
+---
+>         return super.totalAssets() + getTotalStaked() + getTotalRewards() - operatorFeeAmount;

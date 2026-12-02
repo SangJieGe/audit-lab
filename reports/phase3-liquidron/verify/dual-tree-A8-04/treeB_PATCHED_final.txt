@@ -1,0 +1,13 @@
+No files changed, compilation skipped
+
+Ran 1 test for test/poc/R_A8_04_PoC.t.sol:PoC_A8_04_Test
+[PASS] test_fee_recipient_not_shortchanged() (gas: 531000)
+Logs:
+  fee booked to FEE: 493150684924800000
+  totalAssets: 2019232876712067200000
+  bob payout: 1009616438356033599999
+  bob payout cap: 1009616438356033600000
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 2.18ms (433.94µs CPU time)
+
+Ran 1 test suite in 8.67ms (2.18ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)
