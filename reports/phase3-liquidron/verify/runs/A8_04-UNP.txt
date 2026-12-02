@@ -1,0 +1,18 @@
+Compiling 1 files with Solc 0.8.20
+Solc 0.8.20 finished in 3.14s
+Compiler run successful!
+
+Ran 1 test for test/poc/R_A8_04_PoC.t.sol:PoC_A8_04_Test
+[FAIL: shareholders can also claim the operator fee: 1009863013698495999999 > 1009616438356033600000] test_fee_double_counted() (gas: 655430)
+Suite result: FAILED. 0 passed; 1 failed; 0 skipped; finished in 3.21ms (835.90µs CPU time)
+
+Ran 1 test suite in 10.11ms (3.21ms CPU time): 0 tests passed, 1 failed, 0 skipped (1 total tests)
+
+Failing tests:
+Encountered 1 failing test in test/poc/R_A8_04_PoC.t.sol:PoC_A8_04_Test
+[FAIL: shareholders can also claim the operator fee: 1009863013698495999999 > 1009616438356033600000] test_fee_double_counted() (gas: 655430)
+
+Encountered a total of 1 failing tests, 0 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 1 failed test
+Tip: Run `forge test --debug --match-test <TEST_NAME>` to inspect one failing test in the debugger

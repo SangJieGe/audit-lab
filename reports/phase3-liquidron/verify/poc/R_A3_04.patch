@@ -1,0 +1,16 @@
+--- /tmp/LiquidProxy.orig	2026-12-02 06:40:58.414991055 +0000
++++ src/LiquidProxy.sol	2026-12-02 06:41:18.777688744 +0000
+@@ -35,10 +35,12 @@
+     /// @param _consensusAddrs The consensus addresses to harvest rewards from
+     /// @return claimedAmount The amount of RON claimed from the staking contract
+     function harvest(address[] calldata _consensusAddrs) external onlyVault returns (uint256) {
++        uint256 before = address(this).balance;
+         for (uint256 i = 0; i < _consensusAddrs.length; i++) {
+             IRoninValidator(roninStaking).claimRewards(_consensusAddrs);
+         }
+-        uint256 claimedAmount = address(this).balance;
++        // Only the reward delta is harvested; stray RON / in-flight principal stays put.
++        uint256 claimedAmount = address(this).balance - before;
+         _depositRONTo(vault, claimedAmount);
+         return claimedAmount;
+     }

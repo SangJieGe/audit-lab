@@ -22,7 +22,12 @@ Compiled with solc 0.8.26 in an airgapped container (`--network none`). `forge b
 
 ## Summary
 
-Raw records: **130** → REPORT **8**, LEAD **61**, DUPLICATE-MERGED **55**, REJECT **6**.
+Raw records: **130** → REPORT **6**, LEAD **63**, DUPLICATE-MERGED **55**, REJECT **6**.
+
+Of the 8 items that reached the verifier (confidence ≥75): **3 CONFIRMED** (A2-01, A5-03, A6-01),
+**1 REVIEW-INCOMPLETE** (A3-04, reviewer 18 calls > 15 cap), **1 DEMOTED** (A8-04, sponsor accepted
+it in README.md:32), **1 REFUTED** (A10-06), **2 NOT VERIFIED** (A10-05, A4-06). Reportable-and-verified
+= 3. Details in VERIFICATION.md; PoCs, patches and raw forge output in `verify/`.
 
 ## [A2-01] onlyOperator uses || so it reverts operator and owner calls, bricking harvest/finalise/delegate
 
@@ -42,7 +47,8 @@ Raw records: **130** → REPORT **8**, LEAD **61**, DUPLICATE-MERGED **55**, REJ
 
 **Severity:** High  |  **Confidence:** 88
 
-**Verified:** VERIFIED — High (PoC)
+**Verified:** CONFIRMED (PoC flips, reviewer CLEAN 6 calls). **Design intent: arguably intended** — `README-sponsor.md:22`: "If not enough liquidity is present at any given time, users can request withdrawal by locking their tokens and an operator will process those amounts once/twice a week." The sponsor intends operator-gated processing of pending withdrawals; A5-03 shows that exact path reverting when the vault is fully staked. Report as Medium with the "operator-gated by design" caveat.
+
 
 **Description:** The finaliser prices the locked shares with staked and reward assets that are not liquid, so the payout transfer reverts and the epoch never advances.
 
@@ -56,7 +62,7 @@ Raw records: **130** → REPORT **8**, LEAD **61**, DUPLICATE-MERGED **55**, REJ
 
 **Severity:** High  |  **Confidence:** 86
 
-**Verified:** VERIFIED — High (PoC)
+**Verified:** CONFIRMED (PoC flips, reviewer CLEAN 7 calls). **Design intent: no basis, contrary to stated design** — `README.md:125`: "Concern is making sure funds aren't stuck, that a user cannot withdraw more than intended..." A user whose exit reverts has funds stuck, contradicting the stated concern. The mock is representative on the atomic-return point; see VERIFICATION.md §6 for the reachability caveat (requires a 100%-staked, zero-buffer state).
 
 **Description:** The withdraw function pays rewards that the vault does not hold, so a user whose redemption exceeds the vault WRON balance gets a revert.
 
@@ -70,7 +76,7 @@ Raw records: **130** → REPORT **8**, LEAD **61**, DUPLICATE-MERGED **55**, REJ
 
 **Severity:** High  |  **Confidence:** 80
 
-**Verified:** VERIFIED — High (PoC)
+**Verified:** DEMOTED TO LEAD — sponsor explicitly accepted this behaviour. `README.md:32`: "I am aware that the operator fee changing impacts the total assets calculation in the vault. increasing it will reduce the total, decreasing it will increase the total. I am aware of it and I am okay with the behaviour." PoC does flip (unpatched holders claim backing+fee; patched test passes), but a written sponsor acknowledgement is a hard block on reporting it as an undisclosed bug. See VERIFICATION.md §7. **NOT a CONFIRMED finding.**
 
 **Description:** The vault counts the operator fee in totalAssets, so the fee recipient and the withdrawers claim the same RON and the final claimant fails.
 
@@ -98,7 +104,7 @@ Raw records: **130** → REPORT **8**, LEAD **61**, DUPLICATE-MERGED **55**, REJ
 
 **Severity:** Medium  |  **Confidence:** 76
 
-**Verified:** VERIFIED — Medium (PoC)
+**Verified:** REVIEW-INCOMPLETE → NOT CONFIRMED. The PoC flips (unpatched 25 RON fee booked on 500 non-reward RON, patched 0), but the adversarial reviewer used 18 tool calls, exceeding the SKILL.md cap of 15. `verifier/SKILL.md:160`: exceeding the budget records the verdict as REVIEW-INCOMPLETE, which blocks CONFIRMED. Stays as LEAD. See VERIFICATION.md §5.
 
 **Description:** harvest sends every RON in the proxy to the vault as a reward, so RON from other sources is paid out and charged a fee.
 

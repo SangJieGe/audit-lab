@@ -1,0 +1,11 @@
+--- /tmp/LiquidRon.sol.orig	2026-12-02 06:31:45.132911373 +0000
++++ src/LiquidRon.sol	2026-12-02 06:31:47.929649013 +0000
+@@ -88,7 +88,7 @@
+ 
+     /// @dev Modifier to restrict access of a function to an operator or owner
+     modifier onlyOperator() {
+-        if (msg.sender != owner() || operator[msg.sender]) revert ErrInvalidOperator();
++        if (msg.sender != owner() && !operator[msg.sender]) revert ErrInvalidOperator();
+         _;
+     }
+ 

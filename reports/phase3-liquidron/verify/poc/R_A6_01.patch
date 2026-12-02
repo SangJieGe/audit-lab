@@ -1,0 +1,42 @@
+--- /tmp/LiquidRon_a601.orig	2026-12-02 06:33:57.034649683 +0000
++++ src/LiquidRon.sol	2026-12-02 06:35:44.215407266 +0000
+@@ -285,13 +285,30 @@
+     }
+ 
+     /// @dev Gets the total amount of assets in the contract
++    /// @dev Pulls staked principal back into the vault so exits can be settled
++    function _liquidateForPayout() internal {
++        uint256 needed = totalSupply() == 0 ? 0 : getTotalStaked();
++        if (needed == 0) return;
++        for (uint256 i = 0; i < stakingProxyCount; i++) {
++            uint256 amt = IRoninValidator(roninStaking).getStakingAmount(validators[0], stakingProxies[i]);
++            if (amt > 0) {
++                uint256[] memory amounts = new uint256[](1);
++                amounts[0] = amt;
++                address[] memory addrs = new address[](1);
++                addrs[0] = validators[0];
++                ILiquidProxy(stakingProxies[i]).undelegateAmount(amounts, addrs);
++            }
++        }
++    }
++
+     function getAssetsInVault() public view returns (uint256) {
+         return IERC20(asset()).balanceOf(address(this));
+     }
+ 
+     /// @dev Gets the total amount of assets the vault controls
+     function totalAssets() public view override returns (uint256) {
+-        return super.totalAssets() + getTotalStaked() + getTotalRewards();
++        // Price only what can actually be paid out at exit: liquid balance.
++        return super.totalAssets();
+     }
+ 
+     //////////////////////
+@@ -318,6 +335,7 @@
+         address _receiver,
+         address _owner
+     ) public override whenNotPaused returns (uint256) {
++        _liquidateForPayout();
+         uint256 assets = super.redeem(_shares, address(this), _owner);
+         _withdrawRONTo(_receiver, assets);
+         emit Withdraw(msg.sender, _receiver, _owner, assets, _shares);

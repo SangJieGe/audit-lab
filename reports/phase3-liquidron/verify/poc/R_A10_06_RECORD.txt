@@ -1,0 +1,23 @@
+R-A10-06 — REFUTED (premise does not hold in this repo)
+
+claim: deposits land in the escrow, which totalAssets() ignores, so a depositor's shares are
+priced below their backing and they cannot redeem what they contributed.
+
+observed (test/poc/R_A10_06_PoC.t.sol, unpatched e4b0b7c256):
+  ALICE deposits 1000 -> CAROL deposits 1000 through deposit()
+  escrow WRON            = 0            (!!!)
+  vault assets           = 2000 RON
+  totalSupply            = 2000 shares
+  totalAssets()          = 2000 RON
+  previewRedeem(CAROL)   = 1000 RON
+
+why the claim fails:
+  LiquidRon.deposit{value}() is `_depositRONTo(escrow, msg.value); Escrow(escrow).deposit(...)`,
+  and Escrow.deposit() immediately pushes the WRON into the vault (escrow only records the
+  deposit in its `deposits[]` array for bookkeeping). So by the time control returns, the 1000
+  RON IS in the vault's WRON balance and IS counted by totalAssets(). Escrow holds 0 WRON.
+  ERC4626 super.deposit() (used by deposit(uint,address)) also transfers straight to the vault.
+  Price is exactly 1:1 before and after; CAROL's shares are worth her full 1000 RON.
+
+verdict: REFUTED. The described pre-condition ("fresh deposits do NOT raise totalAssets")
+is simply not true here; escrow is a pass-through for the RON. Demote to REJECT with this test.

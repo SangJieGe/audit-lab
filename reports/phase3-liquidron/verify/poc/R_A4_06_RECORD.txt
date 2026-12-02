@@ -1,0 +1,27 @@
+R-A4-06 — NOT VERIFIED (no user-facing impact reproduced)
+
+claim: LiquidProxy.undelegateAmount forwards sum(_amounts) (the ASKED amount) rather than the
+balance received, so a mismatch reverts or strands RON.
+
+what was reproduced:
+1. Third party sends 500 RON to the proxy's open receive(). Operator undelegates 1000 RON that
+   the proxy had delegated. Proxy receives 1000 RON from bulkUndelegate; combined balance 1500.
+   _depositRONTo(vault, 1000) forwards exactly 1000. Result: stray 500 RON STAYS in the proxy
+   (asserted: address(proxy).balance == 500 ether after). No revert, no over-forward.
+2. Vault credited exactly 1000 RON == the principal undelegated; ALICE's previewRedeem value is
+   UNCHANGED before vs after (delta 0). totalAssets() does not read the proxy balance, so the
+   stray RON is invisible to share pricing either way.
+
+why it is not a reportable finding here:
+- The "insufficient balance reverts" branch needs the proxy balance to be SMALLER than the
+  requested sum after bulkUndelegate. bulkUndelegate (mock and Ronin semantics) pays the requested
+  amount back atomically in the same call, so this cannot happen through the documented flow.
+- The "stranded RON" branch is real but has zero effect on any depositor: it is a stray amount a
+  third party chose to burn into the proxy; totalAssets()/getTotalStaked never count it, and no
+  user's redemption value moves (verified delta = 0).
+- No unprivileged party gains, no holder loses. This is a code-quality / dead-fund note.
+
+verdict: NOT VERIFIED — demote to LEAD (stranded-funds accounting note; no loss path).
+Patch that would change the code but not observed behaviour in this harness:
+  uint256 before = address(this).balance; ...bulkUndelegate(...);
+  uint256 received = address(this).balance - before; _depositRONTo(vault, received);

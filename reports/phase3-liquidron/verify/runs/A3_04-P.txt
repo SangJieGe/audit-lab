@@ -1,0 +1,9 @@
+Compiling 3 files with Solc 0.8.20
+Solc 0.8.20 finished in 3.02s
+Compiler run successful!
+
+Ran 1 test for test/poc/R_A3_04_PoC.t.sol:PoC_A3_04_Test
+[PASS] test_stray_ron_charged_as_reward() (gas: 118008)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 1.72ms (150.35µs CPU time)
+
+Ran 1 test suite in 8.93ms (1.72ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)

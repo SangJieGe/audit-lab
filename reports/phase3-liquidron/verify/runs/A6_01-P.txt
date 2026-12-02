@@ -1,0 +1,9 @@
+Compiling 2 files with Solc 0.8.20
+Solc 0.8.20 finished in 7.53s
+Compiler run successful!
+
+Ran 1 test for test/poc/R_A6_01_PoC.t.sol:PoC_A6_01_Test
+[PASS] test_user_can_exit_after_staking() (gas: 491749)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 13.53ms (3.64ms CPU time)
+
+Ran 1 test suite in 40.32ms (13.53ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)

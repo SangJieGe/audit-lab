@@ -1,0 +1,25 @@
+R-A10-05 — NOT VERIFIED (cannot construct a failing end-to-end case)
+
+claim: one Escrow holds both new-deposit WRON and finalised-payout WRON, and a claim from one
+epoch spends the tokens backing another.
+
+what was attempted (in order):
+1. Single epoch, ALICE+B0B deposit 2x1000, ALICE exits via requestWithdrawal -> finalise -> redeem.
+   Result: ALICE paid 1000 RON exactly, BOB's remaining balance = 0 only because the mock
+   WRON contract holds its own native reserve; vault level accounting is intact.
+2. Two sequential epochs, ALICE 1000 + BOB 2000, each exits via their own finalise+claim.
+   Result: unpatched code PASSES: ALICE 1000, BOB 2000, both fully paid.
+
+why it does not reproduce:
+- Escrow DOES receive the deposit WRON, but Escrow.deposit() immediately calls
+  vault.deposit(amount, receiver) which mints shares and leaves the WRON in the escrow;
+  LiquidRon.deposit() -> _withdrawRONTo uses IWRON.withdraw against the WRON contract's own
+  reserve, so payouts are not limited by the escrow WRON balance in this harness.
+- finaliseRonRewardsForEpoch seeds escrow but the per-epoch LockedPricePerShare is captured
+  at finalise time, so sequential epoch claims do not cross-subsidise.
+The "shared balance" described in the raw finding is an intra-contract accounting observation;
+converting it into an unprivileged end-to-end payout failure requires a path where escrow WRON
+is the binding constraint (e.g. WRON reserve exhaustion), which is not reachable through
+documented user/operator flows in this repo.
+
+verdict: NOT VERIFIED — demote to LEAD (accounting observation, no reproduced unprivileged loss).

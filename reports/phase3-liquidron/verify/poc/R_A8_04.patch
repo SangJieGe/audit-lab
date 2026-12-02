@@ -1,0 +1,12 @@
+--- /tmp/LiquidRon_a804.orig	2026-12-02 06:46:29.912906668 +0000
++++ src/LiquidRon.sol	2026-12-02 06:47:14.275726081 +0000
+@@ -291,7 +291,8 @@
+ 
+     /// @dev Gets the total amount of assets the vault controls
+     function totalAssets() public view override returns (uint256) {
+-        return super.totalAssets() + getTotalStaked() + getTotalRewards();
++        // The operator fee is owed to the fee recipient, not the shareholders.
++        return super.totalAssets() - operatorFeeAmount + getTotalStaked() + getTotalRewards();
+     }
+ 
+     //////////////////////

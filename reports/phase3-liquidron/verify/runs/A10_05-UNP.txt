@@ -1,0 +1,9 @@
+Compiling 1 files with Solc 0.8.20
+Solc 0.8.20 finished in 2.87s
+Compiler run successful!
+
+Ran 1 test for test/poc/R_A10_05_PoC.t.sol:PoC_A10_05_Test
+[PASS] test_second_exit_paid_from_shared_balance() (gas: 790020)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 2.12ms (501.30µs CPU time)
+
+Ran 1 test suite in 9.04ms (2.12ms CPU time): 1 tests passed, 0 failed, 0 skipped (1 total tests)

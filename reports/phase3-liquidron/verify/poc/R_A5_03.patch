@@ -1,0 +1,40 @@
+--- /tmp/LiquidRon_a601.orig	2026-12-02 06:33:57.034649683 +0000
++++ src/LiquidRon.sol	2026-12-02 06:37:05.988388675 +0000
+@@ -243,6 +243,7 @@
+     ///		 This function is called when users have called the requestWithdrawal, usually when the amount
+     ///      of assets in the contract is not enough to cover all the withdrawals
+     function finaliseRonRewardsForEpoch() external onlyOperator whenNotPaused {
++        _liquidateForPayout();
+         uint256 epoch = withdrawalEpoch;
+         uint256 lockedShares = lockedSharesPerEpoch[epoch];
+ 
+@@ -285,13 +286,28 @@
+     }
+ 
+     /// @dev Gets the total amount of assets in the contract
++    /// @dev Pulls staked principal back into the vault so exits/finalisations can settle
++    function _liquidateForPayout() internal {
++        if (totalSupply() == 0 || getTotalStaked() == 0) return;
++        for (uint256 i = 0; i < stakingProxyCount; i++) {
++            uint256 amt = IRoninValidator(roninStaking).getStakingAmount(validators[0], stakingProxies[i]);
++            if (amt > 0) {
++                uint256[] memory amounts = new uint256[](1);
++                amounts[0] = amt;
++                address[] memory addrs = new address[](1);
++                addrs[0] = validators[0];
++                ILiquidProxy(stakingProxies[i]).undelegateAmount(amounts, addrs);
++            }
++        }
++    }
++
+     function getAssetsInVault() public view returns (uint256) {
+         return IERC20(asset()).balanceOf(address(this));
+     }
+ 
+     /// @dev Gets the total amount of assets the vault controls
+     function totalAssets() public view override returns (uint256) {
+-        return super.totalAssets() + getTotalStaked() + getTotalRewards();
++        return super.totalAssets(); // price only payable assets
+     }
+ 
+     //////////////////////
