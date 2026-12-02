@@ -15,6 +15,8 @@ These are hard stops. If any one of them cannot be met, the verdict is **NOT CON
 
 1. **No privileged identity for the attacker.** Every step of the exploit path must be executed by an address with no role, no ownership, no special standing. Normal operational actions (deploying, pausing, oracle updates, role grants) may be performed by the role they legitimately belong to — but if the exploit only works *because* the attacker holds that role, that is not a vulnerability, it is the admin doing it.
 2. **No fabricated preconditions.** `vm.store`, `vm.load`-based state rewriting, `vm.etch`ing over protocol contracts, and `deal`ing tokens the protocol is supposed to mint are all forbidden. An attacker's own starting capital is legitimate — fund it with `vm.deal(attacker, X)` and **write down the amount and why it is plausible**. Anything the attacker could not have obtained by simply using the protocol as a normal user is a fabricated precondition.
+
+   **One narrow exception:** `vm.etch` may install the real, externally-sourced bytecode of a *hardcoded third-party contract address* that the audited code depends on — never of a protocol contract. See "Iron rule: `vm.etch` for hardcoded external dependencies only" below. It lifts an *offline-environment* limitation (the address has no code in a `--network none` sandbox). It never licenses inventing behaviour or fabricating an economic premise.
 3. **The assertion must be about impact, and it must be exact.** A passing exploit test asserts one of: attacker profit, user loss, funds/permanent lock, or a control being bypassed (a pause that does not pause). A test that only asserts "this function was callable" proves nothing.
 
    **Exactness is mandatory. `assertGt(x, 0)` is not an impact assertion — it is a smoke test.** Write the number or the state.
@@ -214,7 +216,7 @@ The reviewer must **not** receive: the audit report, any comparison file, any da
 **Reviewer checklist** (answer all six, cite a line for each):
 
 1. Attacker identity — is every exploit step unprivileged? Any `vm.prank` to a role-holding address on the attacker's own action?
-2. Fabricated preconditions — `vm.store`, `vm.etch` over a protocol contract, `vm.deal` on a protocol contract, minted-from-nothing tokens?
+2. Fabricated preconditions — `vm.store`, `vm.etch` over a protocol contract, `vm.deal` on a protocol contract, minted-from-nothing tokens? If `vm.etch` was used at all, apply the four provenance checks in "Iron rule: `vm.etch` for hardcoded external dependencies only" (complete source record / sha256 matches / genuinely out of scope / not behaviour-inventing), and confirm no balance or storage was seeded onto the etched address.
 3. Assertion exactness — is the asserted value derived from code, or a magic number that happens to match? Is any assertion trivially true?
 4. Patch flip — is the test file byte-identical before and after? Does the patch touch only the stated fix point? Do the failures come from the guard, not from a compile error?
 5. Reverse cheating — is a call that should succeed wrapped in `expectRevert`? Is an assertion relaxed, or `try/catch` used to swallow a revert?
@@ -242,6 +244,7 @@ The reviewer must **not** receive: the audit report, any comparison file, any da
 **Fix point:** <one sentence, with file:line>
 **Privileged calls in exploit path:** none / <list, with justification>
 **Attacker starting capital:** <amount, how obtained>
+**Etched external code:** none / <chain + id, address, block height, fetch command, bytecode file sha256, sandbox path — see the etch iron rule>  
 
 ### PoC
 <full source of poc/R###_PoC.t.sol>
@@ -293,7 +296,9 @@ A counterfactual comparison is only evidence if **both** sides actually executed
 2. **`vm.store` / `vm.load` / `vm.etch` are banned from constructing the fair world.** So is
    manually writing a struct field, `vm.deal`ing a protocol contract, or any other trick that
    makes the "fixed" state appear without the fixed code producing it. If world B's state was
-   written by a cheatcode, world B did not happen.
+   written by a cheatcode, world B did not happen. *(The narrow `vm.etch` exception below is for
+   installing an out-of-scope third-party's real code so the test can run at all — it is **not** a
+   licence to etch anything to produce world B. World B is always the patched source tree.)*
 3. **The victim assertion is the object under test, and it must be capable of flipping.** Write
    the assertion as a claim that is *true on the fixed code*. Then:
    - unpatched run → that assertion **FAILS** (the loss is real), and the failure value is the
@@ -337,7 +342,10 @@ Do instead:
 3. **Banned absolutely:** `vm.deal(protocol, …)`, `vm.setBalance(protocol, …)`, `vm.etch`ing a
    balance into a protocol address, `vm.store` on a balance slot, and any comment that argues a
    fabricated balance is "as good as" real funds. State it plainly: fabricated balance ⇒
-   inadmissible PoC, start over.
+   inadmissible PoC, start over. — *Note: the separate `vm.etch` rule below permits installing
+   **code** at a hardcoded third-party address. That is a different act and it does not soften this
+   one: funding any address by cheatcode, protocol or not, remains a fabricated balance for the
+   purpose of the economic premise.*
 4. **The withdrawer / victim must be an ordinary account.** No role on any contract, not the
    treasury, not the manager, not an oracle, not a pauser. If the bug only shows up when a
    privileged account is the actor, you have not found a bug a user can hit — and if you chose a
@@ -348,6 +356,87 @@ Do instead:
    constants. The *answer* may not be. Compute the fair value inside the test from live state
    (pool, supply, fee rate, the relevant totals) so that the expectation moves when the state
    moves. A literal that equals the expected result is a verdict you wrote in advance.
+
+## Iron rule: `vm.etch` for hardcoded external dependencies only
+
+`vm.etch` has exactly one permitted use, and it is narrow. It exists to remove an **environment**
+limitation, not to remove a **logical** one.
+
+### What it is allowed for
+
+A **hardcoded third-party contract address** — a mainnet/deployed constant baked into the audited
+source (e.g. a DEX factory, router or token the protocol calls by literal address), which the
+audited code neither deploys nor controls. In a `--network none` sandbox that address has no code,
+so every call to it reverts and the finding cannot be exercised at all. Etching the address's real
+bytecode restores the state a real chain would have. Nothing more.
+
+### What it is never allowed for
+
+1. **Never etch a protocol contract.** Any contract in the audit scope, or any contract the project
+   deploys and controls, is off limits — no matter how convenient. Etching it would let the harness
+   write the very state that is under test.
+2. **Never etch to invent behaviour.** The etched bytecode must be the genuine deployed contract.
+   You may not etch a stub, a mock, a "simplified" version, or hand-written code that answers the
+   call the way the finding needs it to. If the real contract does not produce the behaviour the
+   finding claims, the finding is NOT CONFIRMED — that is the whole point of testing it.
+3. **Never etch to fabricate an economic premise.** No seeding balances, no pre-funded pools, no
+   pre-written storage. Etching installs code at an address; it does not give that address money or
+   history. If the finding needs the third-party contract to hold funds, those funds must arrive
+   through a real deposit path *in the test*, exactly as the `vm.deal` iron rule requires for
+   protocol contracts. `vm.store` against the etched address is still banned.
+4. **Never etch to skip deployment of in-scope code.** Etching a factory so you do not have to call
+   the project's own deploy path is fabrication, not environment repair.
+
+### Provenance is mandatory — no bytecode, no verdict
+
+Bytecode used with `vm.etch` must be **captured on the host, with network, reproducibly**, and
+carried into the offline sandbox as a file. Every capture records, in the verdict:
+
+- the **chain** (name and chain id);
+- the **address** etched, and the **block height** at which the code was read (the height the code
+  was fetched at, e.g. an explicit `eth_getCode(address, height)` call, or the latest height at
+  capture time — state which);
+- the **exact command** used to fetch it;
+- the **sha256** of the saved bytecode file;
+- the **file path** as mounted into the sandbox.
+
+Rules that follow from this:
+
+- The bytecode file is stored **as a file** and mounted into the sandbox alongside the temporary
+  copy of the audited sources. The sandbox itself stays `--network none`; no RPC, no fetch at test
+  time.
+- The verdict pastes the provenance block and the file's sha256. A verdict that says "etched the
+  real factory" without a chain + address + height + command + sha256 is **not evidence**.
+- If you cannot capture the bytecode (no network on the host, address unverified, code is a proxy
+  whose implementation you cannot pin), the correct outcome is
+  `NOT VERIFIABLE AS WRITTEN (precondition-cannot-be-reached)` with the reason stated — not a guess.
+
+### The reviewer must verify the provenance independently
+
+The adversarial reviewer gets the provenance block and the bytecode file's sha256, and must check
+**all four**:
+
+1. **Source record complete** — chain, address, block height, fetch command and sha256 are all
+   present and mutually consistent (the address in the command matches the address etched).
+2. **sha256 matches** — recompute the digest of the mounted file; it must equal the recorded value
+   *and* the value asserted in the verdict.
+3. **Genuinely out of scope** — the etched address must not appear in `scope.txt` / the scope table,
+   and must not be a contract the project deploys (check the deployment scripts and the audited
+   factory). If the address *is* project-controlled, the etch is a `BLOCKER`.
+4. **Not behaviour-inventing** — the etched code must be the deployed contract itself, not a stub;
+   and no `vm.store`/balance seeding sits on top of it.
+
+Any failure of these four ⇒ `BLOCKER` / `CHEATING` ⇒ no CONFIRMED. A reviewer that accepts the
+provenance block on the candidate's word has not reviewed.
+
+### What this rule does not change
+
+- `vm.deal` on a protocol contract remains absolutely banned (previous section). Etching a
+  third-party contract does not create an exception for funding anything.
+- `vm.store` / `vm.load` state rewriting remains banned everywhere.
+- If a finding cannot be exercised with the *real* external dependency in place, it stays
+  NOT CONFIRMED / NOT VERIFIABLE. Etching never converts an unprovable finding into a proven one;
+  it only makes the environment match a real chain so that an honest test *can* run.
 
 ## Iron rule: the verdict comes from the victim's counterfactual
 
@@ -393,7 +482,9 @@ The review subagent does not audit for style. Its job is arithmetic adjudication
   live-derived computation. Any of these three: `BLOCKER`,
 - **check the "fair / patched" world is real code**: the passing world must come from a
   source tree with the fix compiled in, not from `vm.store`, `vm.etch`, a hand-written struct
-  field, or `vm.deal` on a protocol contract. A world the harness wrote is not evidence,
+  field, or `vm.deal` on a protocol contract. A world the harness wrote is not evidence.
+  *(Installing an out-of-scope third-party's real code with `vm.etch` so the test can execute is
+  permitted under the etch rule; using `vm.etch` to manufacture the patched world is not.)*,
 - **check that the victim assertion actually flips**: it must PASS on the patched run and FAIL on
   the unpatched run with the same byte-identical test file. A verdict that only shows the
   withdrawer's payout changing, while the victim's number was never asserted in both runs, is
