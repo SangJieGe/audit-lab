@@ -1,0 +1,28 @@
+--- /tmp/SM.v3.orig	2026-12-02 02:35:00.161560714 +0000
++++ /tmp/r032-v3-patched/src/StakingManager.sol	2026-12-02 02:39:05.871001101 +0000
+@@ -383,7 +383,15 @@
+             return 0;
+         }
+ 
+-        uint256 hypeAmount = request.hypeAmount;
++        // R032-v3 fix: price the claim at the ratio in force WHEN THE USER CLAIMS, not the
++        // ratio frozen at queue time. A reward or a slashing between queue and claim changes
++        // what each share is worth; settling at the stale price pays the withdrawer the wrong
++        // amount and dumps the difference on everyone still staked.
++        // `request.hypeAmount` stays on the books as what was reserved at queue time, so the
++        // queued total unwinds by exactly what was added (StakingManager.sol:288). The claim
++        // amount and the accountant record use the live price.
++        uint256 hypeAmount = stakingAccountant.kHYPEToHYPE(request.kHYPEAmount);
++        uint256 reservedAmount = request.hypeAmount;
+         uint256 kHYPEAmount = request.kHYPEAmount;
+         uint256 kHYPEFee = request.kHYPEFee;
+ 
+@@ -391,7 +399,7 @@
+         require(kHYPE.balanceOf(address(this)) >= kHYPEAmount + kHYPEFee, "Insufficient kHYPE balance");
+ 
+         // Update state
+-        totalQueuedWithdrawals -= hypeAmount;
++        totalQueuedWithdrawals -= reservedAmount;
+         totalClaimed += hypeAmount;
+         delete _withdrawalRequests[user][withdrawalId];
+ 

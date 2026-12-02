@@ -218,9 +218,41 @@ The reviewer must **not** receive: the audit report, any comparison file, any da
 Before writing the harness, decide which shape you are testing. They need different tests:
 
 - **A missing guard** (function X has a pause check, function Y does not). The test is: pause, call Y, assert Y still worked. Impact is that the pause is bypassed.
-- **A value-transfer bug** (ratio, fee, rounding, unit conversion). The test is: build TWO worlds from one snapshot — one with the record's fix applied, one with the code as written — and assert the VICTIM's value in both. Impact is a number, and the number is a difference of two counterfactuals, never a single measurement.
+- **A value-transfer bug** (ratio, fee, rounding, unit conversion). The test is: run TWO real
+  codebases from one base state — the code as written, and the same code with the fix applied —
+  and assert the VICTIM's value in both. Impact is a number, and the number is a difference of
+  two executed worlds, never a single measurement and never a cheatcode-written state.
 
 A missing-guard finding does not need a victim to lose money — a pause that does not pause is the impact. A value-transfer finding does need the numbers to move, and the arithmetic to close. Mixing these up is the most common way a correct finding gets a wrong PoC.
+
+## Iron rule: the "fair world" must be real code, not a cheatcode
+
+A counterfactual comparison is only evidence if **both** sides actually executed. Concretely:
+
+1. **Two real runs, two real codebases.** World A = the repository as written. World B = the
+   same repository with the minimal fix applied. Both run the *same* `forge test` invocation.
+   The comparison is between two forge logs, not between a forge log and a number you reasoned
+   about.
+2. **`vm.store` / `vm.load` / `vm.etch` are banned from constructing the fair world.** So is
+   manually writing a struct field, `vm.deal`ing a protocol contract, or any other trick that
+   makes the "fixed" state appear without the fixed code producing it. If world B's state was
+   written by a cheatcode, world B did not happen.
+3. **The victim assertion is the object under test, and it must be capable of flipping.** Write
+   the assertion as a claim that is *true on the fixed code*. Then:
+   - unpatched run → that assertion **FAILS** (the loss is real), and the failure value is the
+     exact loss;
+   - patched run → the same assertion, **byte-identical file**, **PASSES** because the loss is
+     now zero (or an explainable wei rounding residue you can account for).
+4. **"The payout changed" is not a flip.** A patch that only moves the withdrawer's payout from
+   2,997 to 2,797.2 leaves the remaining holder's per-share value unchanged in the fix — that
+   proves nothing until you assert the *victim's* number and show it move to zero. Always
+   assert the third party, and always assert it in both runs.
+5. **A fix that changes the victim's value must change it to zero, not merely differently.** If
+   after the patch the victim is still 199.75 poorer, the "fix" is not the fix, and the record's
+   stated remedy does not close the bug (`fix-does-not-flip`).
+
+The test file is never edited between the two runs. If you find yourself editing the assertion
+to make the patched run pass, you have manufactured the result: stop and report.
 
 ## Iron rule: the verdict comes from the victim's counterfactual
 
@@ -229,8 +261,12 @@ should have X". Both are how you get the direction wrong. Concretely, for every 
 record:
 
 1. **Two worlds, one base.** Build the pre-event state once, `vm.snapshotState()`, run world
-   A (code as written), `vm.revertToState(snap)`, run world B (the record's fix, or a model
-   of it that is labelled as such). Any difference other than the fix is a bug in the harness.
+   A (code as written), `vm.revertToState(snap)`, run world B (**the same code with the minimal
+   fix applied** — the fix must be in the source, not injected by a cheatcode). Any difference
+   other than the fix is a bug in the harness. See the iron rule above: a fair world built with
+   `vm.store` is not a fair world. Two separate `forge test` runs against two source trees is
+   the cleanest form; an in-test snapshot swap is acceptable only if world B's fix comes from
+   the patched source, which normally means two copies of the contract.
 2. **Same population, same denominator on both sides.** Compare the *same* holder's value in
    both worlds. If you ever divide one side by 8,000 kHYPE and the other by 10,000 kHYPE, you
    are comparing two different people and the answer is meaningless (this exact mistake made
@@ -254,6 +290,13 @@ The review subagent does not audit for style. Its job is arithmetic adjudication
   world the verdict calls the bad one?
 - check that both worlds used the **same population and the same post-event pool**,
 - check that no `vm.deal` / `vm.store` / `vm.etch` on a protocol contract is load-bearing,
+- **check that the "fair / patched" world is real code**: the passing world must come from a
+  source tree with the fix compiled in, not from `vm.store`, `vm.etch`, a hand-written struct
+  field, or `vm.deal` on a protocol contract. A world the harness wrote is not evidence,
+- **check that the victim assertion actually flips**: it must PASS on the patched run and FAIL on
+  the unpatched run with the same byte-identical test file. A verdict that only shows the
+  withdrawer's payout changing, while the victim's number was never asserted in both runs, is
+  not a flip — mark it `SUSPICIOUS`,
 - check the patch flips a **business** assertion, not a compile error,
 - return PASS/FAIL per item plus its own recomputation, not a summary of the candidate's.
 
