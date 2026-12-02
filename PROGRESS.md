@@ -252,8 +252,9 @@ docker images audit-foundry
 3. 「buffer 回补」这一类机制需要在合并时显式检查：被合并条目的修复点是否在目标条目正文里有对应。
 ## 12. 阶段 2 执行记录（verifier，进行中）
 
-**状态**：R032 v3 收官（窄版成立、记录原文数字不成立；v1/v2 标注作废保留）；R016 已返工（v2）；
-负例测试完成（R009 / R042，4/4 PASS）。R032 v3 用两棵真实编译源码树对照，禁 vm.store。
+**状态**：R032 v4 收官（窄版成立、记录原文数字不成立；v1/v2/v3 标注作废保留，v3 因对协议合约 vm.deal）；R016 已返工（v2）；
+负例测试完成（R009 / R042，4/4 PASS）。R032 v4 用两棵真实编译源码树对照，禁 vm.store；资金只从用户 stake 入口进来，禁对协议合约 vm.deal。
+阶段 2 结论汇总见 `reports/phase2-verifier/FINAL-REPORT.md`。
 
 **测试载体**：一份独立的审计工作副本（`src/` 为 kinetiq@7f29c917 的干净副本；PoC 在
 `test/poc/`）。`src/StakingManager.sol` 每轮结束都恢复原样，md5 = `f009f36a393e36b2e23dd7dd96ee2a75`。
