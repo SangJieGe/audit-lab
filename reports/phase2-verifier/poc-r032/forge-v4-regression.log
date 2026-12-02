@@ -1,0 +1,4 @@
+[PASS] test_UpdateValidatorPerformance_RevertUnauthorized() (gas: 268132)
+Suite result: ok. 11 passed; 0 failed; 0 skipped; finished in 6.47ms (2.46ms CPU time)
+
+Ran 6 test suites in 45.78ms (44.18ms CPU time): 74 tests passed, 0 failed, 0 skipped (74 total tests)

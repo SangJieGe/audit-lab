@@ -1,0 +1,68 @@
+No files changed, compilation skipped
+
+Ran 2 tests for test/poc/PoC_R032.t.sol:PoC_R032_Test
+[FAIL: holder must be worth the claim-time fair value: 6500374906273431640000 != 6800000000000000000000] test_R032_holderNotDiluted_bySlash() (gas: 828977)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+  unstakeFeeRate (bps): 10
+  claim actually booked: 1998000000000000000000
+  claim at claim-time ratio: 1698300000000000000000
+  holder value: 6500374906273431640000
+  holder fair value: 6800000000000000000000
+
+[FAIL: holder must be worth the claim-time fair value: 8499875031242189448000 != 8400000000000000000000] test_R032_holderNotEnriched_byReward() (gas: 828823)
+Logs:
+  Starting setUp
+  Minimal implementation deployed at: 0x2e234DAe75C793f67A35089C9d99245E1C58470b
+  Deploying proxies...
+  PauserRegistry proxy deployed at: 0xF62849F9A0B5Bf2913b396098F7c7019b51A820a
+  PauserRegistry admin at: 0x4f81992FCe2E1846dD528eC0102e6eE1f61ed3e2
+  StakingManager proxy deployed at: 0x5991A2dF15A8F6A256D3Ec51E99254Cd3fb576A9
+  StakingManager admin at: 0x5B0091f49210e7B2A57B03dfE1AB9D08289d9294
+  KHYPE proxy deployed at: 0xc7183455a4C133Ae270771860664b6B7ec320bB1
+  KHYPE admin at: 0xa38D17ef017A314cCD72b8F199C0e108EF7Ca04c
+  ValidatorManager proxy deployed at: 0xa0Cb889707d426A7A386870A03bc70d1b0697598
+  ValidatorManager admin at: 0x83B4EEa426B7328eB3bE89cDb558F18BAF6A2Bf7
+  OracleManager proxy deployed at: 0x1d1499e622D69689cdf9004d05Ec547d650Ff211
+  OracleManager admin at: 0x45C92C2Cd0dF7B2d705EF12CfF77Cb0Bc557Ed22
+  StakingAccountant proxy deployed at: 0xA4AD4f68d0b91CFD19687c881e50f3A00242828c
+  StakingAccountant admin at: 0xeafCcCE3F73a1ac8690F49acF56C4142183619dd
+  Started admin prank
+  Creating pausable contracts array
+  Setup completed
+  unstakeFeeRate (bps): 10
+  claim actually booked: 1998000000000000000000
+  claim at claim-time ratio: 2097900000000000000000
+  holder value: 8499875031242189448000
+  holder fair value: 8400000000000000000000
+
+Suite result: FAILED. 0 passed; 2 failed; 0 skipped; finished in 12.04ms (1.80ms CPU time)
+
+Ran 1 test suite in 21.18ms (12.04ms CPU time): 0 tests passed, 2 failed, 0 skipped (2 total tests)
+
+Failing tests:
+Encountered 2 failing tests in test/poc/PoC_R032.t.sol:PoC_R032_Test
+[FAIL: holder must be worth the claim-time fair value: 6500374906273431640000 != 6800000000000000000000] test_R032_holderNotDiluted_bySlash() (gas: 828977)
+[FAIL: holder must be worth the claim-time fair value: 8499875031242189448000 != 8400000000000000000000] test_R032_holderNotEnriched_byReward() (gas: 828823)
+
+Encountered a total of 2 failing tests, 0 tests succeeded
+
+Tip: Run `forge test --rerun` to retry only the 2 failed tests
+Tip: Run `forge test --debug --match-test <TEST_NAME>` to inspect one failing test in the debugger

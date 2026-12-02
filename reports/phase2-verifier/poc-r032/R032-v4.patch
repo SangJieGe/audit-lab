@@ -1,0 +1,30 @@
+--- /tmp/r032-v4-unpatched/src/StakingManager.sol	2026-12-01 11:45:24.423421338 +0000
++++ /tmp/r032-v4-patched/src/StakingManager.sol	2026-12-02 02:58:24.621641407 +0000
+@@ -383,7 +383,17 @@
+             return 0;
+         }
+ 
+-        uint256 hypeAmount = request.hypeAmount;
++        // R032-v4 fix (minimal): price the claim at the ratio in force WHEN THE USER CLAIMS.
++        // A slashing or a reward between queue and claim changes what a share is worth;
++        // settling at the stale queue-time price pays the withdrawer the wrong amount and
++        // dumps the difference on everyone still staked.
++        uint256 hypeAmount = stakingAccountant.kHYPEToHYPE(request.kHYPEAmount);
++        // Second, inseparable half of the same fix: `queueWithdrawal` added the QUEUE-TIME
++        // price to totalQueuedWithdrawals, so the ledger has to unwind by that same reserved
++        // amount. Without this, a reward between queue and claim makes the live price exceed
++        // the reserved one and this subtraction underflows (panic 0x11) - i.e. the one-line
++        // price fix alone bricks every withdrawal that queued before a reward report.
++        uint256 reservedAmount = request.hypeAmount;
+         uint256 kHYPEAmount = request.kHYPEAmount;
+         uint256 kHYPEFee = request.kHYPEFee;
+ 
+@@ -391,7 +401,7 @@
+         require(kHYPE.balanceOf(address(this)) >= kHYPEAmount + kHYPEFee, "Insufficient kHYPE balance");
+ 
+         // Update state
+-        totalQueuedWithdrawals -= hypeAmount;
++        totalQueuedWithdrawals -= reservedAmount;
+         totalClaimed += hypeAmount;
+         delete _withdrawalRequests[user][withdrawalId];
+ 

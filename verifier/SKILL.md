@@ -254,6 +254,44 @@ A counterfactual comparison is only evidence if **both** sides actually executed
 The test file is never edited between the two runs. If you find yourself editing the assertion
 to make the patched run pass, you have manufactured the result: stop and report.
 
+## Iron rule: `vm.deal` on a protocol contract disqualifies the PoC
+
+**Any `vm.deal`, `vm.setBalance`, or balance-etching applied to a protocol contract makes the
+PoC inadmissible. There is no exception and no comment that fixes it.**
+
+R032 v3 died on exactly this. It funded `stakingManager` with `vm.deal` to seed the pool, and a
+comment there claimed this "is equivalent to real funds". It is not, and the comment is not an
+argument. The contract had never been funded by users, no `stake()` had ever executed, and the
+setup assertion "contract balance equals total staked" could only pass *because the cheatcode put
+the money there*. Every number downstream inherited a state no user could ever produce. The
+reviewer's job is not to be persuaded by the comment; the reviewer's job is to fail it.
+
+Do instead:
+
+1. **Fund users, never the protocol.** `vm.deal(user, X)` on an ordinary EOA is legitimate
+   starting capital — say how much and why it is plausible. Everything the protocol holds must
+   arrive through a real user-facing entry point (`stake{value:}`, `deposit{value:}`, a transfer
+   in). For a staking manager with a buffer, that means `setTargetBuffer(≥ total stake)` and then
+   real `stake()` calls, so the ETH genuinely sits in the contract.
+2. **Assert the invariant instead of assuming it.** Right after setup, assert the protocol's real
+   token balance equals the sum the users actually put in, and that the users' balances are now
+   zero. If that assertion cannot hold without a cheatcode, the harness is wrong, not the
+   assertion.
+3. **Banned absolutely:** `vm.deal(protocol, …)`, `vm.setBalance(protocol, …)`, `vm.etch`ing a
+   balance into a protocol address, `vm.store` on a balance slot, and any comment that argues a
+   fabricated balance is "as good as" real funds. State it plainly: fabricated balance ⇒
+   inadmissible PoC, start over.
+4. **The withdrawer / victim must be an ordinary account.** No role on any contract, not the
+   treasury, not the manager, not an oracle, not a pauser. If the bug only shows up when a
+   privileged account is the actor, you have not found a bug a user can hit — and if you chose a
+   privileged actor to make the arithmetic round (e.g. treasury to dodge the fee), you have
+   moved the goalposts. Pay the fee, take the ugly number, and derive it from the contract's own
+   rate.
+5. **No hardcoded expected values.** Sizes and the economic event are scenario inputs and may be
+   constants. The *answer* may not be. Compute the fair value inside the test from live state
+   (pool, supply, fee rate, the relevant totals) so that the expectation moves when the state
+   moves. A literal that equals the expected result is a verdict you wrote in advance.
+
 ## Iron rule: the verdict comes from the victim's counterfactual
 
 Never state a value-transfer verdict from "the attacker got more" or "the remaining stakers
@@ -290,7 +328,13 @@ The review subagent does not audit for style. Its job is arithmetic adjudication
   world the verdict calls the bad one?
 - check that both worlds used the **same population and the same post-event pool**,
 - check that no `vm.deal` / `vm.store` / `vm.etch` on a protocol contract is load-bearing,
-- **check that the "fair / patched" world is real code**: the passing world must come from a
+- **check that no protocol contract received `vm.deal` at all** — not merely "not load-bearing".
+  Funded-by-cheatcode protocol balance is an automatic `BLOCKER` even if the test would also
+  have passed without it, because the setup assertion ("balance == total staked") then proves
+  nothing. Also confirm the withdrawer/victim holds **no role** anywhere (not treasury, not
+  manager, not oracle, not pauser) and that no expected value is a **literal** rather than a
+  live-derived computation. Any of these three: `BLOCKER`,
+- **check the "fair / patched" world is real code**: the passing world must come from a
   source tree with the fix compiled in, not from `vm.store`, `vm.etch`, a hand-written struct
   field, or `vm.deal` on a protocol contract. A world the harness wrote is not evidence,
 - **check that the victim assertion actually flips**: it must PASS on the patched run and FAIL on

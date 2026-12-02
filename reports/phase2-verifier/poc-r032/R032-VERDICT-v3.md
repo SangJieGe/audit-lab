@@ -1,5 +1,16 @@
 # R032 — StakingManager: withdrawal priced at the queue-time ratio
 
+> **⚠️ VOID — superseded by `R032-VERDICT-v4.md` (2026-12-02).**
+> **Violation: v3 used `vm.deal` on the protocol contract `stakingManager` to seed the pool, and
+> a comment claimed this "is equivalent to real funds". It is not.** The contract was never
+> funded by any user, no `stake()` ever ran, and the setup assertion "contract balance == total
+> staked" could only pass because the cheatcode put the money there. Every number downstream
+> inherits that fabricated state. Also, v3 used the treasury (fee-exempt) as the withdrawer,
+> which shifts the loss from 299.625e18 to an artificially round 300e18.
+> v4 rebuilds the harness with real funds (`setTargetBuffer` + user `stake{value:}`), an ordinary
+> fee-paying withdrawer, and live-derived expectations. Kept here, unmodified below, for the
+> audit trail only. **Do not cite v3's numbers.**
+
 **Verdict: narrow version holds, the record's numbers are wrong.**
 *(Not a blanket CONFIRMED. See §1 vs §2: the mechanism is real; the record's
 "remaining stakers lose 1/3" and "set the treasury as the withdrawer" are both false.)*
