@@ -356,21 +356,27 @@ Gate 1 是「攻击不成立」（可执行主张，测试能证伪）；Gate 3�
 - repo `code-423n4/2024-12-lambowin` @ `4eff430da9c1e040b55fa499c4b78b252ecc7c41`
 - **数据集答案字段：未读**（scabench 内，`vulnerabilities` 未查看）
 - 范围：scope.txt 7 文件，**commit 处 7 个全部存在**（任务简报称"第 7 项不存在"与实际不符，已在报告注明；按实际 7 个走，未凑数也未假造）
+  - sha256：LamboFactory `28d40e7b…` · LamboToken `067f9745…` · LamboVEthRouter `85ef49ed…` · VirtualToken `c862c799…` · LamboRebalanceOnUniwap `c7b4b852…` · UniswapV2Library `b17c703b…` · LaunchPadUtils `662b5639…`
 - 编译：`forge build --offline` OK（0.8.25 src / 0.8.23 utils，`unshare -n`）
 - 现有测试：依赖 mainnet fork RPC，断网全 revert → 记为环境限制非构建失败
-- 原始记录：53 FINDING + 81 LEAD = **134**
+- 原始记录：**113 条唯一 raw 条目**（agent 提交 53F+81L，汇编去重后 113 条，每条唯一去向）
 - 12 子代理（access-control/execution-trace/math-precision/invariant/boundary/flow-gap/first-principles/numerical-gap/asymmetry/economic-security/periphery/trust-gap），toolsets 仅 ['file']，提示词不改
-- 汇编去向：内部候选 **14 组（A1–A14）→ 报告收录 8**（6 正文 + 2 阈值下）+ 3 Leads；REJECT 24（全部引用拦截代码行）· MERGE 51 · LEAD-DROP 25
-- verifier（confidence≥75）：A2 cashIn mint msg.value → **CONFIRMED + patch-flip（PoC PASS；改 _mint(msg.sender,amount) 后测试翻转）**；A9 debt 锁死池 vETH → **CONFIRMED + patch-flip（去掉 _debt[from] 检查后不 revert）**
+- 汇编去向：**KEEP 13 → A1–A14；MERGE 58；REJECT 20（全部引用拦截代码行）；LEAD-DROP 22** = 113。报告最终收录 **7 条发现**（5 正文 + 2 阈值下）
+- verifier（confidence≥75）：A2 cashIn mint msg.value → **CONFIRMED + patch-flip（PoC PASS；改 _mint(msg.sender,amount) 后翻转）**；A9 debt 锁死池 vETH → **CONFIRMED + patch-flip（去掉 _debt[from] 检查后不 revert）**
 - 报告：`reports/phase4-blind-lambowin/report.md`
+- ⚠️ **A24 已撤回（显示层误判）**：`src/Utils/LaunchPadUtils.sol:13` 曾被误判为源文件损坏（`TOTAL_AMOUNT_OF_QUOTE_TOKEN=***`）。原始字节核验（`git show 4eff430:…` + Python bytes）实为 `=10 ** 8 * 1e18;`，无 `***`、无 `...`；编译常量 0x6a52b7d2dcc80cd2e4000000 = 1e26 与之完全一致。输出工具把「数字 + `**`」渲染成 `***` 造成假象。A24 已从报告删除，教训写入 VERIFICATION.md。
 
 ### B. 2026-04-monetrix — 无数据集答案待主人自行核对
 - repo `code-423n4/2026-04-monetrix` @ `3d94be1361ca01d959f9165a78f0d75c5657fe3e`
 - **数据集答案：不存在**（不在 scabench 内）→ 待主人自行核对
-- 范围：scope.txt 20 文件；submodule 已 init；仓库内 audit/findings/PDF/`test/c4/C4Submission.t.sol` 一律当噪音**未读未引用**，bundle 只含 src
-- 编译：`forge build --offline` OK（0.8.28）
+- 范围：scope.txt 20 文件（2566 行）；submodule 已 init；仓库内 audit/findings/PDF/`test/c4/C4Submission.t.sol` 一律当噪音**未读未引用**，bundle 只含 src
+  - scope-tree digest：`e35b4c93…`（20 文件 sha256 汇总）
+- 编译：`forge build --offline` OK（0.8.28，`unshare -n`）
 - 原始记录：31 FINDING + 73 LEAD = **104**
-- 汇编去向：内部候选 **12 组（B1–B12）→ 报告收录 6**（4 正文 + 2 阈值下）+ 3 Leads；REJECT 13 · MERGE 62 · LEAD-DROP 23
-- verifier（confidence≥75）：B10 multisig bridge 无回程 → **CONFIRMED（PoC PASS，vm.etch 蚀刻 CORE_DEPOSIT_WALLET_MAINNET 记录 sha256=8205eda6…）**；B9 netBridgeable 只留当前 shortfall → **CONFIRMED（PoC PASS）**；B12/B2 静态确认
+- 汇编去向：内部候选 13 组（B1–B13）→ 报告最终收录 **4 条**（3 正文 + 1 阈值下）+ B9 留 Lead；REJECT/LEAD-DROP 其余（见 dedup-map）
+- verifier（confidence≥75，本轮第 3 次且最后一次重做）：
+  - **B10 multisig bridge 无回程 → CONFIRMED**（世界A 真实代码 PASS 首次即过 / 世界B 最小补丁翻转 FAIL；vm.etch 蚀刻 CORE_DEPOSIT_WALLET_MAINNET `0x6B9E…0A24`，**运行时现读 `address(target).code` 实测 length=1077 / sha256=0xc75d2348…ea8a8，与记录一致，无 BLOCKER**；取代旧记录错误值 857/8205eda6）
+  - **B9 netBridgeable 只留当前 shortfall → NOT CONFIRMED / LEAD**（世界A revert 可复现 PASS、世界B 保留 10% 现金后翻转；但属运营时序风险、可经 bridgePrincipalFromL1 回桥补救，非攻击者资金损失）
+  - B12 deposit 不预留赎回现金、B2 cooldown 取整 dust → 静态确认 Low/Info
 - 报告：`reports/phase4-blind-monetrix/report.md`
-- ⚠️ 源码注入损坏：`test/simulator/SimulatorBase.sol:61`（`USDC_TOKEN=***`）与 A 项目 `src/Utils/LaunchPadUtils.sol:13` 同类损坏（后者已被 A 报告列为正文发现 #6）
+- ⚠️ 原 "源码注入损坏"（`test/simulator/SimulatorBase.sol:61` `USDC_TOKEN`）**亦为显示层误判**，原始字节实为 `USDC_TOKEN = 0;`，无 `***`，已删除；与 A24 同一根因，教训已入 verifier/SKILL.md 与两份 VERIFICATION。

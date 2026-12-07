@@ -28,7 +28,15 @@ vm.etch: NOT USED in any Blind A verifier run.
 - A4 createLaunchPadAndInitialBuy minReturn hardcoded 0: LamboVEthRouter.sol:56 calls `_buyQuote(quoteToken, buyAmount, 0)` → no slippage on initial buy; sandwichable within same block. Logic-solid; PoC requires pair mock (not run). Medium (design).
 - A6 permissionless keeper profit stuck: LamboRebalanceOnUniwap rebalance() is permissionless and forwards profit via profit>>? verified profit measured balanceAfter-before; if not forwarded it sits in contract. Logic-solid, not PoC'd. Medium/Info (profit is owner-extractable).
 - A13 direction mask parse: onMorphoFlashLoan decodes params with OR of direction bits onto pool word → corrupt pool for non-standard masks. Logic-solid.
-- A24 LaunchPadUtils.sol:13 constant source corrupted: `TOTAL_AMOUNT_OF_QUOTE_TOKEN=*** ** 8 * 1e18` in committed source; actual compiled constant = 0x6a52b7d2dcc80cd2e4000000 = 32905411041062577284826791936 (~3.29e28). Real repo defect; noted for report, not a runtime vuln per se (value is fixed at compile).
+
+## LESSON (2026-12-07) — retracted A24
+A24 ("corrupted constant literal in LaunchPadUtils.sol:13") was a **display-layer artifact**, not a real defect.
+Raw-byte read of `git show 4eff430:src/Utils/LaunchPadUtils.sol` L13 returns the exact bytes
+`uint256 public constant TOTAL_AMOUNT_OF_QUOTE_TOKEN=10 ** 8 * 1e18;` — no `***`, no `...`.
+The tooling renders "`10` + `**`" as a masked secret; the source is intact and the compiled constant
+(0x6a52b7d2dcc80cd2e4000000 = 1e26) matches `10**8*1e18`. A24 deleted from the report.
+**Rule:** any judgement that source *looks corrupted / truncated / masked* MUST first be re-read at raw
+byte level (Python `git show` / open().read() bytes, check for `***` / `...`) before being reported.
 
 ## REJECTED this run (with the blocking line)
 - A11 pairFor wrong init-code-hash → REJECT: LaunchPadUtils.sol:21 factory = 0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f (canonical Uniswap V2), UniswapV2Library.sol:24 hash = 96e8ac4277198ff8b6f785478aa9a39f403cb768dd02cbee326c3e7da348845f = official V2 init hash. Correct.

@@ -117,28 +117,14 @@ The rebalance swap computes its own output and never enforces a slippage bound, 
 
 ---
 
-[75] **6. Corrupted constant literal in LaunchPadUtils supplies an arbitrary total supply**
-
-`LaunchPadUtils.TOTAL_AMOUNT_OF_QUOTE_TOKEN` · Confidence: 75 · static-verified
-
-**Description**
-`LaunchPadUtils.sol:13` is committed as `=*** ** 8 * 1e18;`, which the compiler accepts while encoding an unintended value (`0x6a52b7d2dcc80cd2e4000000 ≈ 3.29e28`); the launchpad total supply is therefore not what the source intends and cannot be reviewed.
-
-**Fix**
-
-```diff
--    uint256 public constant TOTAL_AMOUNT_OF_QUOTE_TOKEN=*** ** 8 * 1e18;
-+    uint256 public constant TOTAL_AMOUNT_OF_QUOTE_TOKEN = 100_000_000 * 8 * 1e18;
-```
-
 ---
 
 ## Below Confidence Threshold
 
-[70] **7. 1-wei dust stranded per cashOut**
+[70] **6. 1-wei dust stranded per cashOut**
 `LamboVEthRouter` · refund is `msg.value - amountXIn - fee - 1`, leaving 1 wei permanently.
 
-[68] **8. Owner-controlled fee has no hard cap**
+[68] **7. Owner-controlled fee has no hard cap**
 `LamboVEthRouter.updateFeeRate` · `feeRate <= feeDenominator` is the only bound; documented admin risk.
 
 ---
@@ -152,10 +138,9 @@ Findings List
 | 3 | [80] | Buy path takes no price guard |
 | 4 | [78] | Permissionless buy leaves profit stranded |
 | 5 | [76] | Rebalance accepts zero min out |
-| 6 | [75] | Corrupted constant literal in LaunchPadUtils |
 | | | **Below Confidence Threshold** |
-| 7 | [70] | 1-wei dust per cashOut |
-| 8 | [68] | Owner fee has no hard cap |
+| 6 | [70] | 1-wei dust per cashOut |
+| 7 | [68] | Owner fee has no hard cap |
 
 ---
 

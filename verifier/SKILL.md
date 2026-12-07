@@ -429,6 +429,41 @@ The adversarial reviewer gets the provenance block and the bytecode file's sha25
 Any failure of these four ⇒ `BLOCKER` / `CHEATING` ⇒ no CONFIRMED. A reviewer that accepts the
 provenance block on the candidate's word has not reviewed.
 
+### Iron rule: live sha256 of the etched code must match at test-run time
+
+The four checks above verify the *recorded* sha256 against the *mounted file*. That is not enough:
+the bytecode actually present at the target address during the test run can diverge from both the
+mounted file and the recorded hash (wrong compiler settings, a stub standing in for the real mock,
+a stale artifact, or a fabricated provenance block). **A recorded hash that nobody re-measured at
+runtime is not evidence.**
+
+Therefore, for **any** finding whose PoC uses `vm.etch`, the reviewing sub-agent must, inside a
+throwaway probe test that runs in the same build as the PoC:
+
+1. read the code actually installed at the target — `target.code` / `address(target).code` — **at
+   test-run time**, not from a build artifact and not from the provenance file;
+2. compute `sha256` over those exact bytes and record the byte length;
+3. compare against the sha256 + length asserted in the verdict / VERIFICATION record.
+
+If the runtime-measured sha256 (or byte length) does **not** match the recorded value ⇒ `BLOCKER`.
+A `BLOCKER` from this rule **blocks CONFIRMED outright** — the finding may at most remain a `LEAD`,
+regardless of how clean the positive PoC looks or how strong the static reasoning is. The probe
+output (measured length, measured sha256, recorded sha256, match/mismatch) must be pasted into the
+record; "hash looked fine" without the measured value is not a review.
+
+> Rationale: the earlier monetrix B10 record asserted `857 bytes / sha256 8205eda6…` for its etched
+> mock; the code actually installed and executed was `716 bytes / sha256 16a68afe…`. The four
+> recorded-file checks would all pass against the (wrong) record; only a runtime re-measurement of
+> `address(target).code` catches this. This rule exists so that gap cannot recur.
+
+**Hard rule (enforced by the reviewing sub-agent itself, not the orchestrator).** For any finding
+that uses `vm.etch`, the sub-agent doing the verification is the one that must, inside the probe that
+runs in the same build as the PoC, read `address(target).code` **at test-run time**, compute its
+sha256, and compare it byte-for-byte against the sha256 + length its own record claims. If they do not
+match it must self-declare `BLOCKER` and refuse `CONFIRMED` — it may not defer the check upward, and
+it may not "fix the record to match" without re-running the whole positive PoC against the newly
+measured bytes. A mismatched-then-silently-corrected hash with no fresh PoC run is still a `BLOCKER`.
+
 ### What this rule does not change
 
 - `vm.deal` on a protocol contract remains absolutely banned (previous section). Etching a

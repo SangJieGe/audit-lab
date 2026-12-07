@@ -43,44 +43,40 @@ sUSDMEscrow.sol                  259ad222dd75ab3d291f9aa3410f2968a37816e2847b2f9
 
 ## Findings
 
-[88] **1. bridgePrincipalFromL1 cannot recover funds bridged to the multisig vault**
+> **REJUDGED 2026-12-07（重做）.** 上一轮把 B10/B9 降为 NOT CONFIRMED（原因：重试超限、B10 的 vm.etch 哈希不符、二者未 patch-flip）。本轮按规则给了**最后一次（第 3 次）重做机会**：真实双树 patch-flip + 精确 expectRevert + 运行时现读 `address(target).code` 核验 etch 哈希。
+> - **B10 → CONFIRMED**：世界A PASS（真实代码，首次即过）、世界B 翻转 FAIL（打补丁后回桥路径能找到资金，精确 revert 不再触发）；etch 现场实测 `1077 bytes / sha256 0xc75d2348…ea8a8`，与记录一致，无 BLOCKER。
+> - **B9 → NOT CONFIRMED / LEAD**：revert 可复现，但属运营时序风险（需运营方在赎回前先桥出，且可经 `bridgePrincipalFromL1` 回桥补救），非攻击者可触发的资金损失。
+> - 原 #6 "Corrupted constant in SimulatorBase" 与 A 侧 A24 均系**显示层误判**（源码实为正常常量，输出层把 `数字 + **` 渲染成 `***`），已删除；判定前置原始字节核验已写入教训。
 
-`MonetrixVault.keeperBridge / bridgePrincipalFromL1` · Confidence: 88 · PoC CONFIRMED (vm.etch)
+[88] **1. bridgePrincipalFromL1 cannot recover funds bridged to the multisig vault** — CONFIRMED
+
+`MonetrixVault.keeperBridge / bridgePrincipalFromL1` · Confidence: 88 · PoC CONFIRMED（vm.etch，双树 patch-flip 已验）
 
 **Description**
-`keeperBridge(Multisig)` deposits USDC via `depositFor(recipient=multisigVault,…)`, but `_sendL1Bridge` reads `spotBalance(address(this))`, so the return leg always sees zero on the vault's own account and reverts — funds parked on the multisig have no in-contract return path.
+`keeperBridge(Multisig)` 通过 `depositFor(recipient=multisigVault,…)` 把 USDC 记到 **multisig 的** L1 spot（语义正确）。但唯一的回桥路径 `_sendL1Bridge` 读的是 `spotBalance(address(this))`——multisig 模式下金库自身 spot 恒为 0，于是回桥永远 revert `"L1 USDC insufficient (unwind hedge or wait for settlement)"`，本金停在 multisig 上无合约内回收路径。
+
+**Verification**
+- 世界 A（repo/，真实代码）：MockDepositWallet 忠实按 `depositFor` 语义给**收件人**的 L1 spot 入账；断言 `_readSpot(multisig)==usdcEvmToL1Wei(1_000_000e6)` 且 `_readSpot(vault)==0`，随后 `bridgePrincipalFromL1(500_000e6)` 以精确字符串 revert。**PASS（首次即过，gas 1358754）。**
+- 世界 B（repo-flip/，最小补丁）：`_sendL1Bridge` 在 multisig 使能时改读 `multisigVault` 的 spot → 回桥找到资金，精确 revert 断言失败（`next call did not revert as expected`）。**翻转确认 ⇒ CONFIRMED。**
+- etch 例外：目标 `0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24`（CORE_DEPOSIT_WALLET_MAINNET，纯 EVM 无代码）。测试运行时经 `address(target).code` 现读：**length=1077, sha256=0xc75d234878e248ac0adf17542775b829c54d4b5578f67a940b97dcf7600ea8a8**（探针 `EtchProbe.t.sol`，与 PoC 同一份 MockDepositWallet 字节）。现场实测=记录声称，无 BLOCKER；此值取代旧记录的错误 `857/8205eda6…`。
 
 **Fix**
 
 ```diff
--        address recipient = (target == BridgeTarget.Multisig && multisigVaultEnabled && multisigVault != address(0))
--            ? multisigVault
--            : address(this);
-+        // Multisig target must keep principal recoverable by _sendL1Bridge:
-+        // either credit the vault's own L1 spot, or make _sendL1Bridge read the multisig account.
+-        uint256 l1Available = uint256(PrecompileReader.spotBalance(address(this), usdcToken).total);
+-        if (pmEnabled) {
+-            l1Available += uint256(PrecompileReader.suppliedBalance(address(this), usdcToken));
+-        }
++        address holder = (multisigVaultEnabled && multisigVault != address(0)) ? multisigVault : address(this);
++        uint256 l1Available = uint256(PrecompileReader.spotBalance(holder, usdcToken).total);
++        if (pmEnabled) {
++            l1Available += uint256(PrecompileReader.suppliedBalance(holder, usdcToken));
++        }
 ```
 
 ---
 
-[82] **2. netBridgeable reserves only the current shortfall, letting keeper bridge out all cash before a redeem arrives**
-
-`MonetrixVault.netBridgeable / keeperBridge` · Confidence: 82 · PoC CONFIRMED
-
-**Description**
-With no pending redeem, `netBridgeable()` returns the full balance, and `keeperBridge(Vault)` moves all USDC out; a later `requestRedeem` creates a shortfall that `fundRedemptions` cannot cover, stalling redemptions until principal is bridged back (bounded by `bridgeInterval`).
-
-**Fix**
-
-```diff
--    function netBridgeable() internal view returns (uint256) {
--        uint256 sf = redemptionShortfall();
-+    function netBridgeable() internal view returns (uint256) {
-+        uint256 sf = redemptionShortfall() + config.redemptionBuffer();
-```
-
----
-
-[78] **3. deposit does not reserve cash for future redemptions**
+[78] **2. deposit does not reserve cash for future redemptions**
 
 `MonetrixVault.deposit / requestRedeem` · Confidence: 78 · static-verified
 
@@ -96,7 +92,7 @@ With no pending redeem, `netBridgeable()` returns the full balance, and `keeperB
 
 ---
 
-[76] **4. sUSDM cooldownAssets burns more shares than the assets it escrows**
+[76] **3. sUSDM cooldownAssets burns more shares than the assets it escrows**
 
 `sUSDM.cooldownAssets` · Confidence: 76 · static-verified
 
@@ -114,11 +110,8 @@ With no pending redeem, `netBridgeable()` returns the full balance, and `keeperB
 
 ## Below Confidence Threshold
 
-[70] **5. distributeYield zeroes userShare when supply is dust**
+[70] **4. distributeYield zeroes userShare when supply is dust**
 `sUSDM` · With totalSupply()==1 wei, userShare rounds to 0 and foundationShare absorbs the full user portion — griefable by a 1-wei staker, value bounded.
-
-[68] **6. Corrupted constant literal in SimulatorBase USDC_TOKEN**
-`test/simulator/SimulatorBase.sol:61` committed as `=***`; not exploitable on-chain, but the test harness token id is undefined source.
 
 ---
 
@@ -126,13 +119,11 @@ Findings List
 
 | # | Confidence | Title |
 |---|---|---|
-| 1 | [88] | bridgePrincipalFromL1 cannot recover multisig-bridged funds |
-| 2 | [82] | netBridgeable reserves only current shortfall |
-| 3 | [78] | deposit does not reserve redeem cash |
-| 4 | [76] | cooldownAssets burns more shares than escrowed |
+| 1 | [88] | bridgePrincipalFromL1 cannot recover multisig-bridged funds (CONFIRMED) |
+| 2 | [78] | deposit does not reserve redeem cash |
+| 3 | [76] | cooldownAssets burns more shares than escrowed |
 | | | **Below Confidence Threshold** |
-| 5 | [70] | distributeYield zeroes userShare under dust supply |
-| 6 | [68] | Corrupted constant literal in SimulatorBase |
+| 4 | [70] | distributeYield zeroes userShare under dust supply |
 
 ---
 
@@ -140,14 +131,15 @@ Findings List
 
 - **redeem totalOwed desync (flow-gap B3)** — `RedeemEscrow.payOut:50` `totalOwed -= amount` is driven 1:1 by `addObligation`; no path decrements without a matching payOut; requests are deleted on claim (`MonetrixVault.sol:207`), so no cross-request desync.
 - **settle re-declares same yield (trust-gap)** — settle moves USDC out of the backing set (`totalBackingSigned` excludes YieldEscrow), lowering `surplus()` by the same amount; no double count.
-- **1-wei stake bypasses injectYield guard (economic F?)** — `sUSDM.injectYield:238` `require(totalSupply() > 0)`; a 1-wei stake does pass, but that is the dust-dilution Issue #5 (below threshold), not a guard bypass.
-- **corrupted constant changes semantics on-chain (numerical)** — only in `test/` (SimulatorBase) and `LaunchPadUtils` off-scope-for-B; harness-only.
-- **+9 further leads** dropped as owner-trust/conifg-bounded (see dedup-map.md).
+- **1-wei stake bypasses injectYield guard (economic F?)** — `sUSDM.injectYield:238` `require(totalSupply() > 0)`; a 1-wei stake does pass, but that is the dust-dilution Issue #4 (below threshold), not a guard bypass.
+- **corrupted constant changes semantics on-chain (numerical)** — struck out: 源码实为正常常量（`USDC_TOKEN=0`、A 侧 `10 ** 8 * 1e18`），此前"corrupted"是输出显示层把 `数字 + **` 打码的假象，非真实缺陷。
+- **+9 further leads** dropped as owner-trust/config-bounded (see dedup-map.md).
 
 ---
 
 ## Leads
 
+- **B9 — netBridgeable reserves only current shortfall** — `MonetrixVault.netBridgeable / keeperBridge` — **NOT CONFIRMED / LEAD.** revert 可复现（世界A PASS：零赎回时全桥出后 `fundRedemptions` revert `"nothing to fund"`；世界B 翻转：保留 10% 现金后 starve 不再发生），但属运营时序风险，可由 `bridgePrincipalFromL1` 回桥补救（Vault 目标时不受 B10 影响），无攻击者获利。
 - **withdrawFromHLP unwinds without slippage bound** — `MonetrixVault.withdrawFromHLP` — Code smells: missing min-out; verify a keeper cannot be sandwiched unwinding the HLP position.
 - **setMultisigVaultEnabled toggles recipient mid-flight** — `MonetrixVault` — Code smells: state flip changes bridge recipient; check a toggle between bridge and pull-back strands funds.
 - **notifyVaultSupply trust in Accountant** — `MonetrixAccountant.notifyVaultSupply` — Code smells: onlyVault assumed; confirm access-control on the mutation of supplied balances.
