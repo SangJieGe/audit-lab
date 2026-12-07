@@ -347,3 +347,30 @@ Gate 1 是「攻击不成立」（可执行主张，测试能证伪）；Gate 3�
   - `42bbfe5`：R016 v2（精确 wei 断言 + batch 对照组 + 修正第 2 轮不实表述）。
   - `6b8d6a4`：负例测试 R009 / R042（Gate 1 被否且引用代码行的前两条），4/4 PASS。
   - `verifier/SKILL.md` 增补两条铁律：受害方反事实对照、审查须独立复算。
+
+## 14. Phase 4 — 双盲测 (2026-12-07)
+
+工具冻结；本轮仅用新增的 vm.etch 例外（B 项目 CoreDepositWallet 系统地址蚀刻，已记录 sha256），未改任何规则。红线不变，仅 deploy key 推送。未读 COMPARISON*、未读已用三项目答案。
+
+### A. code4rena_lambowin_2025_02 — 答案未查看
+- repo `code-423n4/2024-12-lambowin` @ `4eff430da9c1e040b55fa499c4b78b252ecc7c41`
+- **数据集答案字段：未读**（scabench 内，`vulnerabilities` 未查看）
+- 范围：scope.txt 7 文件，**commit 处 7 个全部存在**（任务简报称"第 7 项不存在"与实际不符，已在报告注明；按实际 7 个走，未凑数也未假造）
+- 编译：`forge build --offline` OK（0.8.25 src / 0.8.23 utils，`unshare -n`）
+- 现有测试：依赖 mainnet fork RPC，断网全 revert → 记为环境限制非构建失败
+- 原始记录：53 FINDING + 81 LEAD = **134**
+- 12 子代理（access-control/execution-trace/math-precision/invariant/boundary/flow-gap/first-principles/numerical-gap/asymmetry/economic-security/periphery/trust-gap），toolsets 仅 ['file']，提示词不改
+- 汇编去向：内部候选 **14 组（A1–A14）→ 报告收录 8**（6 正文 + 2 阈值下）+ 3 Leads；REJECT 24（全部引用拦截代码行）· MERGE 51 · LEAD-DROP 25
+- verifier（confidence≥75）：A2 cashIn mint msg.value → **CONFIRMED + patch-flip（PoC PASS；改 _mint(msg.sender,amount) 后测试翻转）**；A9 debt 锁死池 vETH → **CONFIRMED + patch-flip（去掉 _debt[from] 检查后不 revert）**
+- 报告：`reports/phase4-blind-lambowin/report.md`
+
+### B. 2026-04-monetrix — 无数据集答案待主人自行核对
+- repo `code-423n4/2026-04-monetrix` @ `3d94be1361ca01d959f9165a78f0d75c5657fe3e`
+- **数据集答案：不存在**（不在 scabench 内）→ 待主人自行核对
+- 范围：scope.txt 20 文件；submodule 已 init；仓库内 audit/findings/PDF/`test/c4/C4Submission.t.sol` 一律当噪音**未读未引用**，bundle 只含 src
+- 编译：`forge build --offline` OK（0.8.28）
+- 原始记录：31 FINDING + 73 LEAD = **104**
+- 汇编去向：内部候选 **12 组（B1–B12）→ 报告收录 6**（4 正文 + 2 阈值下）+ 3 Leads；REJECT 13 · MERGE 62 · LEAD-DROP 23
+- verifier（confidence≥75）：B10 multisig bridge 无回程 → **CONFIRMED（PoC PASS，vm.etch 蚀刻 CORE_DEPOSIT_WALLET_MAINNET 记录 sha256=8205eda6…）**；B9 netBridgeable 只留当前 shortfall → **CONFIRMED（PoC PASS）**；B12/B2 静态确认
+- 报告：`reports/phase4-blind-monetrix/report.md`
+- ⚠️ 源码注入损坏：`test/simulator/SimulatorBase.sol:61`（`USDC_TOKEN=***`）与 A 项目 `src/Utils/LaunchPadUtils.sol:13` 同类损坏（后者已被 A 报告列为正文发现 #6）
