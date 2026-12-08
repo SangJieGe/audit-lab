@@ -1,6 +1,6 @@
 # Agent prompt templates — Turn 3a
 
-The two prompts the orchestrator gives to the 12 agents. Agents 1–9 get the
+The two prompts the orchestrator gives to the 13 agents. Agents 1–9 and 13 get the
 single-specialty prompt; agents 10–12 get the gap-hunter prompt.
 
 Both are verbatim text with values substituted in. Substitute `{bundle_dir}`,

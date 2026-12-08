@@ -23,7 +23,7 @@ Nothing composes a report from this template any more. There are two readers:
 **This file settles the shape. `report-language.md` settles the words.** Every sentence a
 human reads in the report — the finding title, the Description, the Lead description, the
 Lead's code smells — is written in Simplified Technical English, and that file holds the rules.
-It is read by the same Turn 4 step 5a that writes the block, and it is in all twelve agent
+It is read by the same Turn 4 step 5a that writes the block, and it is in all thirteen agent
 bundles. It never reaches the diff in a **Fix** block, the bug-class label inside a key, or an
 identifier on a location line: those three are data, and it says so.
 
@@ -373,9 +373,9 @@ as prose. It carries degradation text whenever the scan did not run whole — a 
 
 ```
 | **Passes** | 3                                                    |
-| **Passes** | 3 (pass 2 ran 11/12 agents)                          |
+| **Passes** | 3 (pass 2 ran 12/13 agents)                          |
 | **Passes** | 2 of 3 (pass 3 failed)                               |
-| **Passes** | 2 of 3 (pass 1 ran 11/12 agents, pass 3 failed)      |
+| **Passes** | 2 of 3 (pass 1 ran 12/13 agents, pass 3 failed)      |
 ```
 
 The `R of P` prefix comes from counting run files. The dead agent's **name** never appears
