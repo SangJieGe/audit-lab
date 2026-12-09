@@ -18,7 +18,17 @@ jobs:
       - name: Bump version
         run: |
           CURRENT=$(cat solidity-auditor/VERSION | tr -d '[:space:]')
-          NEW=$((CURRENT + 1))
+          if [[ "$CURRENT" == *.* ]]; then
+            MAJOR=${CURRENT%%.*}
+            MINOR=${CURRENT#*.}
+            if [ "$MINOR" -ge 9 ]; then
+              NEW="$((MAJOR + 1)).0"
+            else
+              NEW="${MAJOR}.$((MINOR + 1))"
+            fi
+          else
+            NEW=$((CURRENT + 1))
+          fi
           echo "$NEW" > solidity-auditor/VERSION
           echo "Version bump: ${CURRENT} -> ${NEW}"
 
