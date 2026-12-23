@@ -1,52 +1,65 @@
-# Pashov Audit Group Skills
+# audit-lab — Solidity audit skills
 
-> AI-powered Solidity security skills — built by [Pashov Audit Group](https://www.pashov.com/).
+AI-assisted Solidity security tooling. Built on top of [pashov/skills](https://github.com/pashov/skills) (MIT) with an added **verifier** skill that turns an audit finding into a runnable Foundry proof-of-concept.
 
-**Supported AI Platforms:**
-[![Claude Code](https://img.shields.io/badge/Claude_Code-F5E6D0?style=for-the-badge&logo=anthropic&logoColor=1a1a1a)](https://claude.ai/download)
-[![Cursor](https://img.shields.io/badge/Cursor-000000?style=for-the-badge&logo=cursor&logoColor=white)](https://cursor.com)
-[![Codex](https://img.shields.io/badge/Codex-000000?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4=&logoColor=white)](https://openai.com/index/introducing-codex/)
-[![GitHub Copilot](https://img.shields.io/badge/GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://github.com/features/copilot)
-[![Windsurf](https://img.shields.io/badge/Windsurf-0062FF?style=for-the-badge&logo=windsurf&logoColor=white)](https://www.windsurf.com/)
+## What's in here
 
----
+Three skills come from the upstream library and are listed in [Upstream](#upstream) below: `solidity-auditor`, `x-ray`, `fizz`. This repo adds one skill of its own:
 
-## Install, Run & Update Prompts
+| Skill | Description |
+| --- | --- |
+| [verifier](verifier/) | Turn a single audit finding into a Foundry PoC, run `forge test`, then prove the same attack fails on a minimal patch — verdict `CONFIRMED` / `NOT CONFIRMED` |
+
+Plus the audit runs produced with these skills under [`reports/`](reports/):
+
+| Run | Notes |
+| --- | --- |
+| `phase1-kinetiq` | 12-agent baseline audit of the kinetiq vault (`scabench` curated dataset), compare against published findings |
+| `phase2-verifier` | PoC verification of phase-1 findings; includes negative tests (must not confirm nonexistent bugs) |
+| `phase3-liquidron` | Audit of code4rena liquid-ron, 5 PoC-verified findings |
+| `blindtest-iqai` | Blind audit of iq-ai with no answers consulted |
+| `phase4-blind-lambowin`, `phase4-blind-monetrix`, `phase4-blind-loopfi` | Blind audits; miss attribution vs. official findings |
+
+## Quick start
 
 ```
-Install https://github.com/pashov/skills/ and run an x-ray on the codebase
-Install https://github.com/pashov/skills/ and run solidity auditor with all different agents possible on the codebase
-Install https://github.com/pashov/skills/ and run fizz on the codebase
+Install https://github.com/SangJieGe/audit-lab/ and run an x-ray on the codebase
+Install https://github.com/SangJieGe/audit-lab/ and run solidity auditor with all different agents possible on the codebase
+Install https://github.com/SangJieGe/audit-lab/ and run verifier on this finding
 ```
+
+Once installed, the prompts are the same without the URL:
 
 ```
 run an x-ray on the codebase
 run the solidity auditor with all the different agents possible on *specified files*
-run fizz on the codebase
+verify this finding
 ```
 
-```
-update skills to latest version
-```
+Requirements and pinned toolchain hashes (forge 1.10.1, solc 0.8.26, sandbox image) are in [`VERSIONS.md`](VERSIONS.md). `PROGRESS.md` is the working log for the audit phases.
 
----
+## Supported AI Platforms
 
-## Skills
+[![Claude Code](https://img.shields.io/badge/Claude_Code-F5E6D0?style=for-the-badge&logo=anthropic&logoColor=1a1a1a)](https://claude.ai/download)
+[![Cursor](https://img.shields.io/badge/Cursor-000000?style=for-the-badge&logo=cursor&logoColor=white)](https://cursor.com)
+[![Codex](https://img.shields.io/badge/Codex-000000?style=for-the-badge&logoColor=white)](https://openai.com/index/introducing-codex/)
+[![GitHub Copilot](https://img.shields.io/badge/GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://github.com/features/copilot)
+[![Windsurf](https://img.shields.io/badge/Windsurf-0062FF?style=for-the-badge&logo=windsurf&logoColor=white)](https://www.windsurf.com/)
 
-| Skill                                 | Description                                                                     |
-| ------------------------------------- | ------------------------------------------------------------------------------- |
-| [fizz](fizz/)                         | Generate a full Echidna/Medusa fuzz suite for any Foundry or Hardhat project    |
-| [solidity-auditor](solidity-auditor/) | Solidity AI security audit - hundreds of Critical/High vulnerabilities found    |
-| [x-ray](x-ray/)                       | Pre-audit scan with threat model, invariants, entry points, and git analysis    |
+## Upstream
 
----
+This repository is a superset of [pashov/skills](https://github.com/pashov/skills), pinned at commit `eacfc09` (2026-10-21). The original skills are Copyright (c) 2024 AI Skills Contributors and released under the [MIT License](LICENSE) — the original license and attribution are kept intact.
 
-## Contributing · Security · License · Contact
+Inherited from upstream, unchanged in purpose:
 
-We welcome improvements and fixes. See [CONTRIBUTING.md](CONTRIBUTING.md) for the PR process.
+| Skill | Description |
+| --- | --- |
+| [fizz](fizz/) | Generate a full Echidna/Medusa fuzz suite for any Foundry or Hardhat project |
+| [solidity-auditor](solidity-auditor/) | Solidity AI security audit — 12+ specialist agents, dedup and assembly pipeline |
+| [x-ray](x-ray/) | Pre-audit scan with threat model, invariants, entry points, and git analysis |
 
-Report vulnerabilities via [Security Policy](SECURITY.md). This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). [MIT](LICENSE) © contributors.
+Upstream's own docs remain at [pashov/skills](https://github.com/pashov/skills) — for questions about `solidity-auditor`, `x-ray`, or `fizz` themselves, that repo and its maintainer (Pashov Audit Group) are the authoritative source. This fork does not speak for them.
 
-If you are looking to explore strategies for securing your project, reach out for a chat on [Telegram @pashovkrum](https://t.me/pashovkrum).
+## Contributing · Security · License
 
-[![Discord](https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white)](https://discord.com/invite/pashovauditgroup) [![X](https://img.shields.io/badge/X-000000?logo=x&logoColor=white)](https://x.com/PashovAuditGrp) [![Telegram](https://img.shields.io/badge/Telegram-26A5E4?logo=telegram&logoColor=white)](https://t.me/pashovkrum) [![Website](https://img.shields.io/badge/Website-FF5722?logo=googlechrome&logoColor=white)](https://www.pashov.com/)
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the PR process, [SECURITY.md](SECURITY.md) to report a vulnerability, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). [MIT](LICENSE) © contributors.
