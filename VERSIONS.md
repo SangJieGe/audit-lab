@@ -45,3 +45,15 @@
 - 断网验证：容器内 `git ls-remote https://github.com` → `Could not resolve host: github.com`。
 - `ffi = false` 生效。
 - cheatcode 验证：`vm.deal` / `vm.store` 在沙箱内可用（阶段 2 PoC 需要）。
+
+## static-scan（阶段 5，2026-12-24）
+
+- **slither-analyzer**: 0.11.6
+  - wheel `slither_analyzer-0.11.6-py3-none-any.whl`
+  - sha256 `01f809198d3f171e2d768569c0054c96af5736614e183c64f42c9b51636c33c1`
+- **crytic-compile**: 0.4.2
+- **solc-select**: 1.2.0
+- 依赖集合（venv `pip freeze`，47 个包）以该 sha256 的 wheel 为锚；上游未提供整包哈希。
+- detector 数量以 0.11.6 为准（102 个），`static-scan/references/swc-mapping.md` 按此版本编写。
+- 运行方式：`python3 -m venv` + `pip install slither-analyzer==0.11.6`（**装包是唯一联网步骤**）；
+  扫描阶段离线，读已编译的 Foundry artifacts。

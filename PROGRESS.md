@@ -380,3 +380,27 @@ Gate 1 是「攻击不成立」（可执行主张，测试能证伪）；Gate 3�
   - B12 deposit 不预留赎回现金、B2 cooldown 取整 dust → 静态确认 Low/Info
 - 报告：`reports/phase4-blind-monetrix/report.md`
 - ⚠️ 原 "源码注入损坏"（`test/simulator/SimulatorBase.sol:61` `USDC_TOKEN`）**亦为显示层误判**，原始字节实为 `USDC_TOKEN = 0;`，无 `***`，已删除；与 A24 同一根因，教训已入 verifier/SKILL.md 与两份 VERIFICATION。
+
+
+---
+
+## 15. Phase 5 — static-scan（Slither 广度扫描，2026-12-24）
+
+新技能 `static-scan/`：在 `solidity-auditor` 之前跑一遍规则库，补广度。**不是审计**。
+
+- 工具：`slither-analyzer` 0.11.6（`VERSION` 固定），102 detectors，`--json` 全量输出
+- 脚本：`static-scan/scripts/run_slither.sh`（离线、只读目标、写 `slither.json` + `slither.log`）
+  → `render_findings.py`（渲染 `findings.md`，detector / SWC / impact / confidence / file:line）
+- 映射：`references/swc-mapping.md`，102 detectors 全表 + 无 SWC 类清单
+- 验证目标：`work/liq/repo`（= phase3 liquid-ron 同一 pin），因为只有它已有深报告可比
+- 产物：`reports/phase5-static-scan/`（raw/、findings.md、VERIFICATION.md、dedup-map.csv、SOURCE-HASHES.md）
+- **结果**：110 结果 / 17 detector 类型；
+  - phase3 4 条 CONFIRMED High → Slither **0/4**（都是逻辑/会计错误，探测器结构上看不见）
+  - 1 条真实候选漏报：`unchecked-transfer` 于 `LiquidRon.redeem:372`（transferFrom 返回值被丢弃）
+  - 1 条同变量不同断言：`uninitialized-local` `LiquidProxy.sol:85` vs LEAD A1-06 → 不合并
+  - 最高信号 `reentrancy-eth`（requestWithdrawal:352）是**误报**：`call{value: 0}` 探测式调用
+  - `missing-zero-check` 6 条、`events-maths` 1 条：报告没写过的盲点
+  - **84/110 是 naming/优化/信息类噪音**
+- 源码未被改动：scan 前后 `src/**/*.sol` sha256 全等，见 `SOURCE-HASHES.md`
+- 去重**仍为人工**（dedup-map.csv 是手标的）；跑满两个目标前不自动化（见 `static-scan/SKILL.md`）
+- 未提交 / 未 push；不碰 `x-ray/` `solidity-auditor/` `fizz/` 任何上游文件
